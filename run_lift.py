@@ -53,31 +53,43 @@ STATS = os.path.join(_HERE, 'work', 'lift_stats.json')
 # The DLLs the Linux host lifts, and where each is lifted and loaded: jgl at
 # its own base, sound.dll moved off it (src/linux/main.c maps work/'s copies).
 DLLS = {'jgl': 0x10000000, 'sound': 0x10080000}
+WASM_DLLS = {'jgl': 0x00D00000, 'sound': 0x00D80000}
 
 
-def copy_dll(module):
-    """game/Conquests/<module>.dll -> work/, rebased to DLLS[module]: only its
-    HIGHLOW relocations change (pefile's relocate_image also rewrites
+def copy_dll(module, game_dir=None, bases=None):
+    """<game_dir>/Conquests/<module>.dll -> work/, rebased to target base:
+    only its HIGHLOW relocations change (pefile's relocate_image also rewrites
     sound.dll's import lookup table, which the loader then cannot read)."""
     import struct
     import pefile
-    src = os.path.join(_HERE, 'game', 'Conquests', module + '.dll')
-    dst = os.path.join(_HERE, 'work', module + '.dll')
+    target_bases = bases or DLLS
+    target = target_bases[module]
+    root = game_dir or os.path.join(_HERE, 'game')
+    src = os.path.join(root, 'Conquests', module + '.dll')
+    work_dir = os.path.join(_HERE, 'work')
+    os.makedirs(work_dir, exist_ok=True)
+    dst = os.path.join(work_dir, module + '.dll')
     pe = pefile.PE(src)
     data = bytearray(open(src, 'rb').read())
-    delta = DLLS[module] - pe.OPTIONAL_HEADER.ImageBase
+    delta = target - pe.OPTIONAL_HEADER.ImageBase
     for blk in getattr(pe, 'DIRECTORY_ENTRY_BASERELOC', []) if delta else []:
         for e in blk.entries:
+            assert e.type in (0, 3), 'unexpected reloc type %d at RVA 0x%X in %s' % (e.type, e.rva, module)
             if e.type == 3:
                 o = pe.get_offset_from_rva(e.rva)
+                assert o is not None and o + 4 <= len(data), 'invalid reloc RVA 0x%X in %s' % (e.rva, module)
                 struct.pack_into('<I', data, o, (struct.unpack_from('<I', data, o)[0] + delta) & 0xFFFFFFFF)
-    struct.pack_into('<I', data, pe.OPTIONAL_HEADER.get_file_offset() + 28, DLLS[module])
+    struct.pack_into('<I', data, pe.OPTIONAL_HEADER.get_file_offset() + 28, target)
     open(dst, 'wb').write(data)
     return dst
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--module', default='', help='jgl or sound: lift work/<module>.dll instead')
+    ap.add_argument('--wasm-bases', action='store_true',
+                    help='rebase lifted DLLs below 0x01000000 for wasm32 (jgl=0x00D00000, sound=0x00D80000)')
+    ap.add_argument('--game-dir', default='',
+                    help='read-only game install root containing Conquests/<dll> (default: ./game)')
     ap.add_argument('--exe', default=EXE)
     ap.add_argument('--catalog', default=CATALOG)
     ap.add_argument('--out', default=OUT)
@@ -92,7 +104,8 @@ def main():
     if args.module:
         if args.module not in DLLS:
             sys.exit('--module is one of: ' + ', '.join(DLLS))
-        copy_dll(args.module)
+        bases = WASM_DLLS if args.wasm_bases else DLLS
+        copy_dll(args.module, game_dir=(args.game_dir or None), bases=bases)
         w = lambda f: os.path.join(_HERE, 'work', f % args.module)
         args.exe, args.catalog, seeds, stats_path = (w('%s.dll'), w('%s_functions.json'),
                                                      w('%s_vtable_seeds.json'), w('%s_lift_stats.json'))
