@@ -21,6 +21,109 @@ if(NOT GEN_SOURCES)
   message(FATAL_ERROR "src/recomp/gen is empty -- run `py -3 run_lift.py` first")
 endif()
 
+# ---- WebAssembly (Emscripten): the lifted C + rebased DLLs on runtime/win32hle.
+if(EMSCRIPTEN)
+  set(CMAKE_C_USE_RESPONSE_FILE_FOR_OBJECTS 1)
+  set(CMAKE_C_USE_RESPONSE_FILE_FOR_INCLUDES 1)
+  set(CMAKE_C_USE_RESPONSE_FILE_FOR_LIBRARIES 1)
+  set(CMAKE_NINJA_FORCE_RESPONSE_FILE 1)
+  set(CMAKE_EXECUTABLE_SUFFIX ".js")
+  set_property(GLOBAL PROPERTY JOB_POOLS link=1)
+
+  file(GLOB DLL_SOURCES CONFIGURE_DEPENDS
+       "${CMAKE_SOURCE_DIR}/src/recomp/gen_jgl/*.c"
+       "${CMAKE_SOURCE_DIR}/src/recomp/gen_sound/*.c")
+  if(NOT DLL_SOURCES)
+    message(FATAL_ERROR "src/recomp/gen_jgl or gen_sound is empty -- run run_lift.py --all --module jgl/sound --wasm-bases")
+  endif()
+  list(FILTER GEN_SOURCES EXCLUDE REGEX "recomp_(dispatch|part)\\.c$")
+  list(FILTER DLL_SOURCES EXCLUDE REGEX "recomp_part\\.c$")
+
+  set(HLE "${PCRECOMP}/runtime/win32hle")
+  file(GLOB HLE_SOURCES CONFIGURE_DEPENDS "${HLE}/*.c")
+  list(FILTER HLE_SOURCES EXCLUDE REGEX "_selftest\\.c$")
+
+  file(GLOB WEB_COMMON_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/web/*.c")
+  list(FILTER WEB_COMMON_SOURCES EXCLUDE REGEX "(main_wasm|harness_main)\\.c$")
+
+  set(GEN_OPT "-O1" CACHE STRING "optimisation for the generated C")
+  set(WASM_INCLUDES
+      "${CMAKE_SOURCE_DIR}/src/web"
+      "${CMAKE_SOURCE_DIR}/src/linux"
+      "${HLE}"
+      "${PCRECOMP}/runtime/recomp32")
+  set(WASM_DEFINES
+      RECOMP_RETADDR=0u
+      RECOMP_FLAT_MEMORY
+      RECOMP_LOCAL_REGS
+      HLE_FIXED_END=0x01000000u
+      _FILE_OFFSET_BITS=64)
+  set(WASM_COMPILE_OPTIONS
+      -pthread
+      -mtail-call
+      -fwasm-exceptions
+      -sSUPPORT_LONGJMP=wasm
+      -fno-strict-aliasing
+      -fwrapv
+      -sUSE_SDL=2
+      -sUSE_SDL_TTF=2
+      -g0
+      -O1)
+  set(WASM_LINK_OPTIONS
+      -pthread
+      -mtail-call
+      -fwasm-exceptions
+      -sSUPPORT_LONGJMP=wasm
+      -sPROXY_TO_PTHREAD=1
+      -sPTHREAD_POOL_SIZE=12
+      -sPTHREAD_POOL_SIZE_STRICT=2
+      -sGLOBAL_BASE=16777216
+      -sSTACK_SIZE=262144
+      -sDEFAULT_PTHREAD_STACK_SIZE=2097152
+      -sINITIAL_MEMORY=268435456
+      -sALLOW_MEMORY_GROWTH=1
+      -sMAXIMUM_MEMORY=536870912
+      -sUSE_SDL=2
+      -sUSE_SDL_TTF=2
+      -sERROR_ON_UNDEFINED_SYMBOLS=1
+      -sALLOW_BLOCKING_ON_MAIN_THREAD=0
+      -sEXIT_RUNTIME=0
+      -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_civ3_init_vfs,_civ3_notify_save_change
+      -sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToUTF8,HEAPU8,HEAPU32,HEAP32,lengthBytesUTF8,wasmMemory
+      -O0
+      --profiling-funcs
+      -sASSERTIONS=1
+      -sSTACK_OVERFLOW_CHECK=2)
+
+  # M0b 5-second self-test harness (no lifted game code).
+  add_executable(civ3_harness
+      src/web/harness_main.c
+      ${WEB_COMMON_SOURCES}
+      ${HLE_SOURCES})
+  target_include_directories(civ3_harness PRIVATE ${WASM_INCLUDES})
+  target_compile_definitions(civ3_harness PRIVATE ${WASM_DEFINES})
+  target_compile_options(civ3_harness PRIVATE ${WASM_COMPILE_OPTIONS})
+  target_link_options(civ3_harness PRIVATE ${WASM_LINK_OPTIONS})
+  set_target_properties(civ3_harness PROPERTIES JOB_POOL_LINK link)
+
+  # Full Civ3 Conquests WebAssembly host.
+  add_executable(civ3_wasm
+      src/web/main_wasm.c
+      src/linux/dispatch.c
+      ${WEB_COMMON_SOURCES}
+      ${HLE_SOURCES}
+      ${GEN_SOURCES}
+      ${DLL_SOURCES})
+  target_include_directories(civ3_wasm PRIVATE ${WASM_INCLUDES})
+  target_compile_definitions(civ3_wasm PRIVATE ${WASM_DEFINES})
+  target_compile_options(civ3_wasm PRIVATE ${WASM_COMPILE_OPTIONS})
+  set_source_files_properties(${GEN_SOURCES} ${DLL_SOURCES}
+      PROPERTIES COMPILE_OPTIONS "-w;${GEN_OPT}")
+  target_link_options(civ3_wasm PRIVATE ${WASM_LINK_OPTIONS})
+  set_target_properties(civ3_wasm PROPERTIES JOB_POOL_LINK link)
+  return()
+endif()
+
 # ---- native Linux: the lifted C on runtime/win32hle (cmake/linux-i386.cmake).
 # jgl.dll and sound.dll are lifted too (run_lift.py --module); the table that
 # finds all three is src/linux/dispatch.c, not the exe's recomp_dispatch.c.
