@@ -60,6 +60,12 @@ EMSCRIPTEN_KEEPALIVE void civ3_notify_save_change(const char *rel, uint32_t size
     }
 }
 
+EMSCRIPTEN_KEEPALIVE void civ3_set_launch_opts(int w, int h, int skip_intro) {
+    (void)w;
+    (void)h;
+    (void)skip_intro;
+}
+
 /* ---- checks -------------------------------------------------------------- */
 
 static int check_memory_layout(void) {

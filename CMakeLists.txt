@@ -88,7 +88,7 @@ if(EMSCRIPTEN)
       -sERROR_ON_UNDEFINED_SYMBOLS=1
       -sALLOW_BLOCKING_ON_MAIN_THREAD=0
       -sEXIT_RUNTIME=0
-      -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_civ3_init_vfs,_civ3_notify_save_change
+      -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_civ3_init_vfs,_civ3_notify_save_change,_civ3_set_launch_opts
       -sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToUTF8,HEAPU8,HEAPU32,HEAP32,lengthBytesUTF8,wasmMemory
       -O0
       --profiling-funcs

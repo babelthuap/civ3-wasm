@@ -48,6 +48,17 @@ volatile int g_menu_open;
 /* ---- VFS initialization handshake (main thread -> PROXY_TO_PTHREAD) ------ */
 
 static volatile int g_vfs_ready;   /* 0 = waiting, 1 = ready, -1 = error */
+static int g_desktop_w = 1280, g_desktop_h = 800;
+static int g_skip_intro = 0;
+
+EMSCRIPTEN_KEEPALIVE void civ3_set_launch_opts(int w, int h, int skip_intro) {
+    if (w >= 1024 && w <= 8192 && h >= 768 && h <= 8192) {
+        g_desktop_w = w;
+        g_desktop_h = h;
+    }
+    g_skip_intro = skip_intro ? 1 : 0;
+    fprintf(stderr, "[launch] opts: %dx%d skip_intro=%d\n", g_desktop_w, g_desktop_h, g_skip_intro);
+}
 
 EMSCRIPTEN_KEEPALIVE int civ3_init_vfs(const char *manifest, size_t mlen,
                                        const char *saves, size_t slen) {
@@ -101,11 +112,22 @@ int screen_changed(int snapshot) {
     return changed * 1000 / 4096;
 }
 
-/* jgl looks the mode it wants (1024x768 at 16 bpp) up in this list, then
- * sets it. Every mode is offered at 16 and 32 bpp, and setting one only
- * resizes the screen: blits convert from jgl's DIBs to it. */
-static const int k_modes[][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1152, 864 },
-                                  { 1280, 1024 }, { 1600, 1200 }, { 1920, 1080 } };
+/* jgl looks the mode it wants up in this list, then sets it. Every mode is
+ * offered at 16 and 32 bpp, and setting one only resizes the screen: blits
+ * convert from jgl's DIBs to it. */
+static const int k_modes[][2] = {
+    { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1152, 864 },
+    { 1280, 800 }, { 1280, 960 }, { 1280, 1024 }, { 1366, 768 },
+    { 1440, 900 }, { 1600, 900 }, { 1600, 1200 }, { 1920, 1080 },
+    { 1920, 1200 },
+};
+static int desktop_mode_in_list(void) {
+    int count = (int)(sizeof k_modes / sizeof *k_modes);
+    for (int i = 0; i < count; i++) {
+        if (k_modes[i][0] == g_desktop_w && k_modes[i][1] == g_desktop_h) return 1;
+    }
+    return 0;
+}
 static void put_mode(uint32_t dm, int w, int h, int bpp) {
     MEM32(dm + 40) = 0x001C0000u | 0x00400000u;   /* DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY */
     MEM32(dm + 104) = (uint32_t)bpp;
@@ -116,10 +138,15 @@ static void put_mode(uint32_t dm, int w, int h, int bpp) {
 static void c_EnumDisplaySettingsA(void) {             /* (device, mode, DEVMODEA*) */
     int32_t n = (int32_t)A32(1);
     uint32_t dm = A32(2);
-    int count = (int)(sizeof k_modes / sizeof *k_modes);
-    if (n < 0) { put_mode(dm, g_screen_w, g_screen_h, 32); RET(1, 3); }
+    int base_count = (int)(sizeof k_modes / sizeof *k_modes);
+    int extra = desktop_mode_in_list() ? 0 : 1;
+    int count = base_count + extra;
+    if (n == -2) { put_mode(dm, g_desktop_w, g_desktop_h, 32); RET(1, 3); }   /* ENUM_REGISTRY_SETTINGS */
+    if (n < 0) { put_mode(dm, g_screen_w, g_screen_h, 32); RET(1, 3); }       /* ENUM_CURRENT_SETTINGS */
     if (n >= 2 * count) RET(0, 3);
-    put_mode(dm, k_modes[n / 2][0], k_modes[n / 2][1], n & 1 ? 32 : 16);
+    int idx = n / 2;
+    if (idx < base_count) put_mode(dm, k_modes[idx][0], k_modes[idx][1], n & 1 ? 32 : 16);
+    else put_mode(dm, g_desktop_w, g_desktop_h, n & 1 ? 32 : 16);
     RET(1, 3);
 }
 static void c_ChangeDisplaySettingsA(void) {           /* (DEVMODEA*, flags) */
@@ -128,6 +155,10 @@ static void c_ChangeDisplaySettingsA(void) {           /* (DEVMODEA*, flags) */
         fprintf(stderr, "[screen] ChangeDisplaySettingsA %ux%u %u bpp\n",
                 MEM32(dm + 108), MEM32(dm + 112), MEM32(dm + 104));
         screen_mode((int)MEM32(dm + 108), (int)MEM32(dm + 112));
+    } else {
+        fprintf(stderr, "[screen] ChangeDisplaySettingsA(NULL) -> restore %dx%d\n",
+                g_desktop_w, g_desktop_h);
+        screen_mode(g_desktop_w, g_desktop_h);
     }
     RET(0, 2);                                         /* DISP_CHANGE_SUCCESSFUL */
 }
@@ -358,6 +389,111 @@ static int check_memory_layout(void) {
     return 0;
 }
 
+/* Update [Conquests] KeepRes=1, remove Video Mode=, and set PlayIntro=0/1 while
+ * preserving every other key/section in conquests.ini. */
+static int ini_key_is(const char *line, const char *key) {
+    while (*line == ' ' || *line == '\t') line++;
+    size_t kl = strlen(key);
+    if (strncasecmp(line, key, kl) != 0) return 0;
+    const char *p = line + kl;
+    while (*p == ' ' || *p == '\t') p++;
+    return *p == '=';
+}
+
+static void apply_launch_ini_opts(const char *path) {
+    char *in = NULL;
+    size_t in_len = 0;
+    FILE *rf = fopen(path, "rb");
+    if (rf) {
+        if (fseek(rf, 0, SEEK_END) == 0) {
+            long sz = ftell(rf);
+            if (sz > 0 && sz < 1024 * 1024) {
+                rewind(rf);
+                in = (char *)malloc((size_t)sz + 1);
+                if (in) {
+                    in_len = fread(in, 1, (size_t)sz, rf);
+                    in[in_len] = '\0';
+                }
+            }
+        }
+        fclose(rf);
+    }
+
+    size_t out_cap = in_len + 256;
+    char *out = (char *)malloc(out_cap);
+    if (!out) { free(in); return; }
+    size_t out_len = 0;
+    int in_conquests = 0, saw_conquests = 0, wrote_keys = 0;
+
+    char *p = in;
+    while (p && *p) {
+        char *eol = p;
+        while (*eol && *eol != '\n' && *eol != '\r') eol++;
+        size_t ll = (size_t)(eol - p);
+        char *next = eol;
+        if (*next == '\r') next++;
+        if (*next == '\n') next++;
+
+        char line[1024];
+        if (ll >= sizeof line) ll = sizeof line - 1;
+        memcpy(line, p, ll);
+        line[ll] = '\0';
+
+        const char *trim = line;
+        while (*trim == ' ' || *trim == '\t') trim++;
+        if (*trim == '[') {
+            if (in_conquests && !wrote_keys) {
+                out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                            "KeepRes=1\r\nPlayIntro=%d\r\n", g_skip_intro ? 0 : 1);
+                wrote_keys = 1;
+            }
+            const char *rb = strchr(trim, ']');
+            if (rb && (size_t)(rb - (trim + 1)) == 9 && strncasecmp(trim + 1, "Conquests", 9) == 0) {
+                in_conquests = 1;
+                saw_conquests = 1;
+            } else {
+                in_conquests = 0;
+            }
+        } else if (in_conquests) {
+            if (ini_key_is(line, "KeepRes") || ini_key_is(line, "Video Mode") || ini_key_is(line, "PlayIntro")) {
+                p = next;
+                continue;
+            }
+        }
+
+        if (out_len + ll + 128 < out_cap) {
+            memcpy(out + out_len, p, ll);
+            out_len += ll;
+            out[out_len++] = '\r';
+            out[out_len++] = '\n';
+        }
+        p = next;
+    }
+
+    if (in_conquests && !wrote_keys && out_len + 64 < out_cap) {
+        out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                    "KeepRes=1\r\nPlayIntro=%d\r\n", g_skip_intro ? 0 : 1);
+        wrote_keys = 1;
+    }
+    if (!saw_conquests && out_len + 64 < out_cap) {
+        if (out_len > 0 && out[out_len - 1] != '\n') { out[out_len++] = '\r'; out[out_len++] = '\n'; }
+        out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                    "[Conquests]\r\nKeepRes=1\r\nPlayIntro=%d\r\n", g_skip_intro ? 0 : 1);
+    }
+
+    FILE *wf = fopen(path, "wb");
+    if (wf) {
+        fwrite(out, 1, out_len, wf);
+        fclose(wf);
+        fprintf(stderr, "[launch] updated %s (KeepRes=1, PlayIntro=%d, no Video Mode)\n",
+                path, g_skip_intro ? 0 : 1);
+    } else {
+        fprintf(stderr, "[launch] warning: could not write %s\n", path);
+    }
+    free(in);
+    free(out);
+}
+
 /* ---- entry point --------------------------------------------------------- */
 
 int main(int argc, char **argv) {
@@ -420,7 +556,8 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    screen_mode(1024, 768);
+    apply_launch_ini_opts(CIV3_HOST_CWD "/conquests.ini");
+    screen_mode(g_desktop_w, g_desktop_h);
     hle_screen_cursor_hook = hle_cursor_shown;
     if (hle_screen_open("Civilization III: Conquests", 0, g_headless) != 0) {
         fprintf(stderr, "[FATAL] hle_screen_open failed\n");
