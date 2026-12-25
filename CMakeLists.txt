@@ -6,7 +6,7 @@
 #   build\themovies.exe --run --watchdog 60
 # =============================================================================
 cmake_minimum_required(VERSION 3.20)
-project(civ3 C)
+project(civ3 C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
   message(FATAL_ERROR "the host must be 32-bit: use build.cmd (vcvarsall x86), or on Linux build-linux.sh")
@@ -57,7 +57,7 @@ if(EMSCRIPTEN)
       RECOMP_FLAT_MEMORY
       RECOMP_LOCAL_REGS
       RECOMP_RESOLVE_CACHE=16384
-      HLE_FIXED_END=0x01000000u
+      HLE_FIXED_END=0x02800000u
       _FILE_OFFSET_BITS=64)
   set(WASM_COMPILE_OPTIONS
       -pthread
@@ -78,17 +78,17 @@ if(EMSCRIPTEN)
       -sPROXY_TO_PTHREAD=1
       -sPTHREAD_POOL_SIZE=12
       -sPTHREAD_POOL_SIZE_STRICT=2
-      -sGLOBAL_BASE=16777216
+      -sGLOBAL_BASE=41943040
       -sSTACK_SIZE=262144
       -sDEFAULT_PTHREAD_STACK_SIZE=2097152
-      -sINITIAL_MEMORY=402653184
+      -sINITIAL_MEMORY=469762048
       -sALLOW_MEMORY_GROWTH=0
       -sUSE_SDL=2
       -sUSE_SDL_TTF=2
       -sERROR_ON_UNDEFINED_SYMBOLS=1
       -sALLOW_BLOCKING_ON_MAIN_THREAD=0
       -sEXIT_RUNTIME=0
-      -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_civ3_init_vfs,_civ3_notify_save_change,_civ3_set_launch_opts
+      -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_civ3_init_vfs,_civ3_notify_save_change,_civ3_set_launch_opts,_civ3_set_c3x_config
       -sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToUTF8,HEAPU8,HEAPU32,HEAP32,lengthBytesUTF8,wasmMemory
       -O2
       -g0
@@ -109,14 +109,17 @@ if(EMSCRIPTEN)
   # Full Civ3 Conquests WebAssembly host.
   add_executable(civ3_wasm
       src/web/main_wasm.c
+      src/web/tradenetx_shim.cpp
       src/linux/dispatch.c
       ${WEB_COMMON_SOURCES}
       ${HLE_SOURCES}
       ${GEN_SOURCES}
       ${DLL_SOURCES})
-  target_include_directories(civ3_wasm PRIVATE ${WASM_INCLUDES})
+  target_include_directories(civ3_wasm PRIVATE ${WASM_INCLUDES} "${CMAKE_SOURCE_DIR}/../c3x/Trade Net X")
   target_compile_definitions(civ3_wasm PRIVATE ${WASM_DEFINES})
   target_compile_options(civ3_wasm PRIVATE ${WASM_COMPILE_OPTIONS})
+  set_source_files_properties(src/web/tradenetx_shim.cpp
+      PROPERTIES COMPILE_OPTIONS "-std=c++17;-O2;-w")
   set_source_files_properties(${GEN_SOURCES} ${DLL_SOURCES}
       PROPERTIES COMPILE_OPTIONS "-w;${GEN_OPT}")
   target_link_options(civ3_wasm PRIVATE ${WASM_LINK_OPTIONS})

@@ -2,11 +2,11 @@
  * Civilization III: Conquests - WebAssembly (Emscripten) host.
  *
  * Clean Emscripten port of src/linux/main.c on pcrecomp's runtime/win32hle:
- * - Guest executable (Civ3Conquests.exe) mapped at 0x00400000..0x00CF7000
- * - Lifted DLLs rebased below 0x01000000:
- *     jgl.dll   at 0x00D00000 (span 0x77000)
- *     sound.dll at 0x00D80000 (span 0xBB000)
- * - Host globals/data/stack/heap live at >= 0x01000000 (GLOBAL_BASE).
+ * - Guest executable (Civ3Conquests.exe + C3X R28) mapped at 0x00400000..0x01E6C000
+ * - Lifted DLLs rebased below HLE_FIXED_END (0x02800000) for wasm32:
+ *     jgl.dll   at 0x02200000 (span 0x77000)
+ *     sound.dll at 0x02300000 (span 0xBB000)
+ * - Host globals/data/stack/heap live at >= 0x02800000 (GLOBAL_BASE).
  * - File I/O is routed through hle_vfs (core.pack + OPFS save overlay).
  * - No execinfo/backtrace, sigaction/sigaltstack, mmap/munmap, or ffmpeg.
  *
@@ -21,8 +21,17 @@
 #include <unistd.h>
 #include <limits.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <emscripten/emscripten.h>
 #include <emscripten/stack.h>
+
+#ifndef HLE_FIXED_END
+#define HLE_FIXED_END 0x02800000u
+#endif
+#define TRADENETX_HMODULE 0x027F0000u
+
+extern void civ3_tradenetx_register(void);
+extern uint32_t civ3_tradenetx_get_proc(const char *name);
 
 #ifdef __EMSCRIPTEN__
 #include "hle_vfs.h"
@@ -50,6 +59,8 @@ volatile int g_menu_open;
 static volatile int g_vfs_ready;   /* 0 = waiting, 1 = ready, -1 = error */
 static int g_desktop_w = 1280, g_desktop_h = 800;
 static int g_skip_intro = 0;
+static char *g_c3x_ini = NULL;
+static size_t g_c3x_ini_len = 0;
 
 EMSCRIPTEN_KEEPALIVE void civ3_set_launch_opts(int w, int h, int skip_intro) {
     if (w >= 1024 && w <= 8192 && h >= 768 && h <= 8192) {
@@ -58,6 +69,21 @@ EMSCRIPTEN_KEEPALIVE void civ3_set_launch_opts(int w, int h, int skip_intro) {
     }
     g_skip_intro = skip_intro ? 1 : 0;
     fprintf(stderr, "[launch] opts: %dx%d skip_intro=%d\n", g_desktop_w, g_desktop_h, g_skip_intro);
+}
+
+EMSCRIPTEN_KEEPALIVE void civ3_set_c3x_config(const char *ini, size_t len) {
+    free(g_c3x_ini);
+    g_c3x_ini = NULL;
+    g_c3x_ini_len = 0;
+    if (ini && len > 0 && len < 1024 * 1024) {
+        g_c3x_ini = (char *)malloc(len + 1);
+        if (g_c3x_ini) {
+            memcpy(g_c3x_ini, ini, len);
+            g_c3x_ini[len] = '\0';
+            g_c3x_ini_len = len;
+        }
+    }
+    fprintf(stderr, "[c3x] custom config staged: %zu bytes\n", g_c3x_ini_len);
 }
 
 EMSCRIPTEN_KEEPALIVE int civ3_init_vfs(const char *manifest, size_t mlen,
@@ -164,7 +190,7 @@ static void c_ChangeDisplaySettingsA(void) {           /* (DEVMODEA*, flags) */
 }
 static void c_UnregisterClassA(void) { RET(1, 2); }
 
-/* ---- the lifted DLLs (rebased below 0x01000000 for wasm32) --------------- */
+/* ---- the lifted DLLs (rebased below HLE_FIXED_END for wasm32) ----------- */
 
 static struct {
     const char *name;
@@ -172,8 +198,8 @@ static struct {
     char file[PATH_MAX];
     int loaded;
 } g_dll[] = {
-    { "jgl.dll",   0x00D00000u, 0x77000u, "", 0 },
-    { "sound.dll", 0x00D80000u, 0xBB000u, "", 0 },
+    { "jgl.dll",   0x02200000u, 0x77000u, "", 0 },
+    { "sound.dll", 0x02300000u, 0xBB000u, "", 0 },
 };
 #define NDLL (int)(sizeof g_dll / sizeof *g_dll)
 
@@ -196,6 +222,16 @@ static int dll_of_base(uint32_t h) {
 
 static void c_LoadLibraryA(void) {
     const char *name = ASTR(0);
+    if (name) {
+        const char *b = strrchr(name, '\\');
+        b = b ? b + 1 : name;
+        const char *f = strrchr(b, '/');
+        b = f ? f + 1 : b;
+        if (!strcasecmp(b, "TradeNetX.dll")) {
+            fprintf(stderr, "[load] TradeNetX.dll (native wasm HLE)\n");
+            RET(TRADENETX_HMODULE, 1);
+        }
+    }
     int i = name ? lifted_dll(name) : -1;
     if (i < 0) { g_hle_LoadLibraryA(); return; }
     if (!g_dll[i].loaded) {
@@ -233,6 +269,12 @@ static uint32_t export_of(uint32_t base, uint32_t which) {
     return idx < nfun ? base + MEM32(funcs + 4 * idx) : 0;
 }
 static void c_GetProcAddress(void) {
+    if (A32(0) == TRADENETX_HMODULE) {
+        const char *sym = A32(1) >= 0x10000u ? ASTR(1) : NULL;
+        uint32_t va = sym ? civ3_tradenetx_get_proc(sym) : 0;
+        if (!va) hle_set_last_error(127);               /* ERROR_PROC_NOT_FOUND */
+        RET(va, 2);
+    }
     if (dll_of_base(A32(0)) < 0) { g_hle_GetProcAddress(); return; }
     uint32_t va = export_of(A32(0), A32(1));
     if (!va) hle_set_last_error(127);                   /* ERROR_PROC_NOT_FOUND */
@@ -368,20 +410,21 @@ static int check_memory_layout(void) {
     uintptr_t sp_end  = emscripten_stack_get_end();
     fprintf(stderr, "[check] stack base=0x%08X end=0x%08X &g_eax=0x%08X\n",
             (unsigned)sp_base, (unsigned)sp_end, (unsigned)(uintptr_t)&g_eax);
-    if (!(sp_base <= 0x00400000u || sp_end >= 0x01000000u)) {
-        fprintf(stderr, "[FATAL] stack [0x%08X..0x%08X) overlaps guest range [0x00400000, 0x01000000)\n",
-                (unsigned)sp_end, (unsigned)sp_base);
+    if (!(sp_base <= 0x00400000u || sp_end >= HLE_FIXED_END)) {
+        fprintf(stderr, "[FATAL] stack [0x%08X..0x%08X) overlaps guest range [0x00400000, 0x%08X)\n",
+                (unsigned)sp_end, (unsigned)sp_base, (unsigned)HLE_FIXED_END);
         return -1;
     }
-    if ((uintptr_t)&g_eax < 0x01000000u) {
-        fprintf(stderr, "[FATAL] &g_eax (0x%08X) < 0x01000000\n", (unsigned)(uintptr_t)&g_eax);
+    if ((uintptr_t)&g_eax < HLE_FIXED_END) {
+        fprintf(stderr, "[FATAL] &g_eax (0x%08X) < 0x%08X\n",
+                (unsigned)(uintptr_t)&g_eax, (unsigned)HLE_FIXED_END);
         return -1;
     }
     void *malloc_probe = malloc(64);
     fprintf(stderr, "[check] malloc_probe=0x%08X\n", (unsigned)(uintptr_t)malloc_probe);
-    if (!malloc_probe || (uintptr_t)malloc_probe < 0x01000000u) {
-        fprintf(stderr, "[FATAL] malloc_probe (0x%08X) < 0x01000000\n",
-                (unsigned)(uintptr_t)malloc_probe);
+    if (!malloc_probe || (uintptr_t)malloc_probe < HLE_FIXED_END) {
+        fprintf(stderr, "[FATAL] malloc_probe (0x%08X) < 0x%08X\n",
+                (unsigned)(uintptr_t)malloc_probe, (unsigned)HLE_FIXED_END);
         free(malloc_probe);
         return -1;
     }
@@ -536,6 +579,7 @@ int main(int argc, char **argv) {
     g_hle_GetProcAddress = hle_fn(win32hle_module, "GetProcAddress");
     g_hle_CreateWindowExA = hle_fn(win32hle_user32, "CreateWindowExA");
     win32hle_register(g_civ3_shims);   /* first: the game's own answers win */
+    civ3_tradenetx_register();
     recomp_host_init();
     fprintf(stderr, "Civilization III: Conquests recomp host (WebAssembly)\n"
                     "  lifted functions in dispatch: %u\n", recomp_dispatch_count);
@@ -557,6 +601,26 @@ int main(int argc, char **argv) {
     }
 
     apply_launch_ini_opts(CIV3_HOST_CWD "/conquests.ini");
+    {
+        /* Always write a non-empty custom.c3x_config.ini (avoid 0-byte UTF-8 convert issue). */
+        const char *c3x_dir = CIV3_HOST_CWD "/C3X";
+        const char *c3x_cfg_path = CIV3_HOST_CWD "/C3X/custom.c3x_config.ini";
+        static const char k_default_cfg[] = "; custom C3X config (default)\r\n";
+        mkdir(c3x_dir, 0755);
+        FILE *cf = fopen(c3x_cfg_path, "wb");
+        if (cf) {
+            if (g_c3x_ini && g_c3x_ini_len > 0) {
+                fwrite(g_c3x_ini, 1, g_c3x_ini_len, cf);
+            } else {
+                fwrite(k_default_cfg, 1, sizeof(k_default_cfg) - 1, cf);
+            }
+            fclose(cf);
+            fprintf(stderr, "[c3x] wrote %s (%zu bytes)\n", c3x_cfg_path,
+                    g_c3x_ini_len > 0 ? g_c3x_ini_len : sizeof(k_default_cfg) - 1);
+        } else {
+            fprintf(stderr, "[c3x] warning: could not write %s\n", c3x_cfg_path);
+        }
+    }
     screen_mode(g_desktop_w, g_desktop_h);
     hle_screen_cursor_hook = hle_cursor_shown;
     if (hle_screen_open("Civilization III: Conquests", 0, g_headless) != 0) {

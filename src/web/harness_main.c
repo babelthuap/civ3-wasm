@@ -66,6 +66,11 @@ EMSCRIPTEN_KEEPALIVE void civ3_set_launch_opts(int w, int h, int skip_intro) {
     (void)skip_intro;
 }
 
+EMSCRIPTEN_KEEPALIVE void civ3_set_c3x_config(const char *ini, size_t len) {
+    (void)ini;
+    (void)len;
+}
+
 /* ---- checks -------------------------------------------------------------- */
 
 static int check_memory_layout(void) {

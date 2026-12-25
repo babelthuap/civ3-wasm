@@ -53,7 +53,7 @@ STATS = os.path.join(_HERE, 'work', 'lift_stats.json')
 # The DLLs the Linux host lifts, and where each is lifted and loaded: jgl at
 # its own base, sound.dll moved off it (src/linux/main.c maps work/'s copies).
 DLLS = {'jgl': 0x10000000, 'sound': 0x10080000}
-WASM_DLLS = {'jgl': 0x00D00000, 'sound': 0x00D80000}
+WASM_DLLS = {'jgl': 0x02200000, 'sound': 0x02300000}
 
 
 def copy_dll(module, game_dir=None, bases=None):
@@ -87,7 +87,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--module', default='', help='jgl or sound: lift work/<module>.dll instead')
     ap.add_argument('--wasm-bases', action='store_true',
-                    help='rebase lifted DLLs below 0x01000000 for wasm32 (jgl=0x00D00000, sound=0x00D80000)')
+                    help='rebase lifted DLLs for wasm32 (jgl=0x02200000, sound=0x02300000)')
     ap.add_argument('--game-dir', default='',
                     help='read-only game install root containing Conquests/<dll> (default: ./game)')
     ap.add_argument('--exe', default=EXE)
@@ -103,6 +103,8 @@ def main():
                     help='max accumulated lines per .c chunk (0 = disabled)')
     ap.add_argument('--drive32', action='store_true',
                     help='use pcrecomp drive32.lift_image (alias stubs + jump-table narrowing)')
+    ap.add_argument('--c3x', default='',
+                    help='path to c3x_lift_meta.json to seed C3X code/inleads and apply dynamic config hooks')
     args = ap.parse_args()
     seeds, stats_path = SEEDS, STATS
     if args.module:
@@ -146,8 +148,67 @@ def main():
             if init_seeds:
                 seed_addrs = sorted(set(seed_addrs) | init_seeds)
                 print('[*] CRT _initterm seeds (incl. pushed ctor/dtor): %d (total seeds: %d)' % (len(init_seeds), len(seed_addrs)))
+        if not args.module and args.c3x:
+            c3x_meta = json.load(open(args.c3x))
+            c3x_txt = c3x_meta['c3xtxt_range']
+            c3x_txt_lo = int(c3x_txt['va'], 16)
+            c3x_txt_hi = c3x_txt_lo + int(c3x_txt['size'], 16)
+            etext_candidates = [int(s['va'], 16) for s in c3x_meta['symbols'] if s['name'] == '_etext']
+            if etext_candidates:
+                c3x_txt_hi = min(c3x_txt_hi, etext_candidates[0])
+            code_ranges = [(info.image_base + s.virtual_address, info.image_base + s.va_end)
+                           for s in info.sections if s.is_code]
+            is_code_va = lambda va: any(lo <= va < hi for lo, hi in code_ranges)
+            c3x_seeds = set()
+            skip_names = {'_start', '_runmain', '__chkstk', '__alloca', 'alloca'}
+            for s in c3x_meta['symbols']:
+                va = int(s['va'], 16)
+                if c3x_txt_lo <= va < c3x_txt_hi and s['name'] not in skip_names and is_code_va(va):
+                    c3x_seeds.add(va)
+            inr = c3x_meta['inlead_range']
+            in_va = int(inr['va'], 16)
+            in_stride = int(inr['stride'])
+            in_used = int(inr['used'])
+            inlead_ret_seeds = 0
+            text_lo, text_hi = 0x00401000, 0x00682000
+            for s in info.sections:
+                if s.name == '.text':
+                    text_lo = info.image_base + s.virtual_address
+                    text_hi = info.image_base + s.va_end
+                    break
+            for i in range(in_used):
+                slot_va = in_va + i * in_stride
+                if is_code_va(slot_va):
+                    c3x_seeds.add(slot_va)
+                off = slot_va - base
+                if 0 <= off and off + in_stride <= len(mapped):
+                    for ins in md_init.disasm(mapped[off:off + in_stride], slot_va):
+                        if ins.mnemonic in ('jmp', 'call') and ins.op_str.startswith('0x'):
+                            try:
+                                t = int(ins.op_str, 16)
+                            except ValueError:
+                                continue
+                            if text_lo <= t < text_hi and t not in c3x_seeds:
+                                c3x_seeds.add(t)
+                                inlead_ret_seeds += 1
+            for k, v in c3x_meta.get('airlocks', {}).items():
+                va = int(v, 16)
+                if is_code_va(va):
+                    c3x_seeds.add(va)
+            c3x_seeds = {va for va in c3x_seeds if is_code_va(va)}
+            seed_addrs = sorted(set(seed_addrs) | c3x_seeds)
+            print('[*] C3X seeds added: %d (.c3xtxt 0x%08X..0x%08X, %d inleads, %d inlead-return .text targets; total seeds: %d)'
+                  % (len(c3x_seeds), c3x_txt_lo, c3x_txt_hi, in_used, inlead_ret_seeds, len(seed_addrs)))
         st, entry_addrs = lift_image(args.exe, args.catalog, args.out,
                                      seeds=seed_addrs, split=args.split, precise_carry=True)
+        if not args.module and args.c3x:
+            hooks_py = os.path.join(_HERE, 'tools', 'c3x_lift_hooks.py')
+            if os.path.exists(hooks_py):
+                sys.path.insert(0, os.path.join(_HERE, 'tools'))
+                import c3x_lift_hooks
+                c3x_lift_hooks.apply_hooks(args.out, args.c3x)
+            else:
+                print('[!] WARNING: %s not found; skipping dynamic C3X hook pass' % hooks_py)
         part_c = os.path.join(args.out, 'recomp_part.c')
         if os.path.exists(part_c):
             os.remove(part_c)
