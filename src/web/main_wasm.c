@@ -313,8 +313,15 @@ static void c_MessageBoxA(void) {
     RET(answer, 4);
 }
 
+static void c_wine_get_version(void) {
+    static uint32_t ver_va;
+    if (!ver_va) ver_va = hle_guest_strdup("9.0");
+    RET(ver_va, 0);
+}
+
 static const win32hle_shim g_civ3_shims[] = {
     { "LoadLibraryA", c_LoadLibraryA }, { "GetProcAddress", c_GetProcAddress }, { "FreeLibrary", c_FreeLibrary },
+    { "wine_get_version", c_wine_get_version },
     { "CreateWindowExA", c_CreateWindowExA }, { "MessageBoxA", c_MessageBoxA },
     { "EnumDisplaySettingsA", c_EnumDisplaySettingsA }, { "ChangeDisplaySettingsA", c_ChangeDisplaySettingsA },
     { "UnregisterClassA", c_UnregisterClassA },

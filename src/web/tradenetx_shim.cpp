@@ -202,6 +202,8 @@ static void tnx_shim_set_exe_version(void) {
     RETV(1);
 }
 static void tnx_shim_create_tnx_cache(void) {
+    static int logged;
+    if (!logged) { logged = 1; fprintf(stderr, "[tradenetx] create_tnx_cache called\n"); }
     void *c = create_tnx_cache((Map *)APTR(0));
     RETP(c, 1);
 }
@@ -210,6 +212,8 @@ static void tnx_shim_destroy_tnx_cache(void) {
     RETV(1);
 }
 static void tnx_shim_set_up_before_building_network(void) {
+    static int logged;
+    if (!logged) { logged = 1; fprintf(stderr, "[tradenetx] set_up_before_building_network called\n"); }
     set_up_before_building_network(APTR(0));
     RETV(1);
 }
@@ -222,6 +226,8 @@ static void tnx_shim_get_move_cost_for_sea_trade(void) {
     RET((uint32_t)r, 10);
 }
 static void tnx_shim_flood_fill_road_network(void) {
+    static int logged;
+    if (!logged) { logged = 1; fprintf(stderr, "[tradenetx] flood_fill_road_network called\n"); }
     flood_fill_road_network(APTR(0), (int)A32(1), (int)A32(2), (int)A32(3));
     RETV(4);
 }

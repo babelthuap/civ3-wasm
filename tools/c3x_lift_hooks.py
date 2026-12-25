@@ -16,6 +16,9 @@ import sys
 
 
 def _replace_once(text, old, new, name):
+    marker = f"/* c3x:{name} */"
+    if marker in text:
+        return text
     cnt = text.count(old)
     if cnt < 1:
         raise RuntimeError(
@@ -701,10 +704,293 @@ def _make_site_list():
                 "UTC_SEA_CMP_4",
             ),
         ),
+        # 58-85. C3X return-address checks (push real Steam return VA instead of RECOMP_RETADDR=0u)
+        (
+            "RET_ADDR_CHECK_BARB_CAMP_TO_DEFEND",
+            "recomp_0005.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_ICALL(MEM32(edx + 0x1C)); /* 0x00451C42: call dword ptr [edx + 0x1c] */",
+                "    RECOMP_ICALL_RET(MEM32(edx + 0x1C), 0x00451C45u); /* c3x:RET_ADDR_CHECK_BARB_CAMP_TO_DEFEND */",
+                "RET_ADDR_CHECK_BARB_CAMP_TO_DEFEND",
+            ),
+        ),
+        (
+            "RET_DESPAWN_CRUISE_MISSILE_DEFENDER",
+            "recomp_0010.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_005CA720); /* 0x004A9E14: call 0x5ca720 */",
+                "    RECOMP_CALL_RET(sub_005CA720, 0x004A9E19u); /* c3x:RET_DESPAWN_CRUISE_MISSILE_DEFENDER */",
+                "RET_DESPAWN_CRUISE_MISSILE_DEFENDER",
+            ),
+        ),
+        (
+            "RET_DESPAWN_DO_BOMBARD_TILE",
+            "recomp_0010.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_005CA720); /* 0x004AB0FF: call 0x5ca720 */",
+                "    RECOMP_CALL_RET(sub_005CA720, 0x004AB104u); /* c3x:RET_DESPAWN_DO_BOMBARD_TILE */",
+                "RET_DESPAWN_DO_BOMBARD_TILE",
+            ),
+        ),
+        (
+            "RET_DESPAWN_FIGHT_1",
+            "recomp_0010.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_005CA720); /* 0x004AD099: call 0x5ca720 */",
+                "    RECOMP_CALL_RET(sub_005CA720, 0x004AD09Eu); /* c3x:RET_DESPAWN_FIGHT_1 */",
+                "RET_DESPAWN_FIGHT_1",
+            ),
+        ),
+        (
+            "RET_DESPAWN_FIGHT_2",
+            "recomp_0010.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_005CA720); /* 0x004ADBA6: call 0x5ca720 */",
+                "    RECOMP_CALL_RET(sub_005CA720, 0x004ADBABu); /* c3x:RET_DESPAWN_FIGHT_2 */",
+                "RET_DESPAWN_FIGHT_2",
+            ),
+        ),
+        (
+            "RET_CITY_M22_SPAWN_UNIT_IF_DONE",
+            "recomp_0011.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_ICALL(MEM32(eax + 0x58)); /* 0x004C0740: call dword ptr [eax + 0x58] */",
+                "    RECOMP_ICALL_RET(MEM32(eax + 0x58), 0x004C0743u); /* c3x:RET_CITY_M22_SPAWN_UNIT_IF_DONE */",
+                "RET_CITY_M22_SPAWN_UNIT_IF_DONE",
+            ),
+        ),
+        (
+            "RET_CITY_M22_ADD_BUILDING_IF_DONE_1",
+            "recomp_0011.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_ICALL(MEM32(edx + 0x58)); /* 0x004C0C40: call dword ptr [edx + 0x58] */",
+                "    RECOMP_ICALL_RET(MEM32(edx + 0x58), 0x004C0C43u); /* c3x:RET_CITY_M22_ADD_BUILDING_IF_DONE_1 */",
+                "RET_CITY_M22_ADD_BUILDING_IF_DONE_1",
+            ),
+        ),
+        (
+            "RET_CITY_M22_ADD_BUILDING_IF_DONE_2",
+            "recomp_0011.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_ICALL(MEM32(edx + 0x58)); /* 0x004C0D32: call dword ptr [edx + 0x58] */",
+                "    RECOMP_ICALL_RET(MEM32(edx + 0x58), 0x004C0D35u); /* c3x:RET_CITY_M22_ADD_BUILDING_IF_DONE_2 */",
+                "RET_CITY_M22_ADD_BUILDING_IF_DONE_2",
+            ),
+        ),
+        (
+            "RET_FIND_CENTER_NP_SPOTLIGHT",
+            "recomp_0011.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_ICALL(MEM32(eax + 0x70)); /* 0x004CCC44: call dword ptr [eax + 0x70] */",
+                "    RECOMP_ICALL_RET(MEM32(eax + 0x70), 0x004CCC47u); /* c3x:RET_FIND_CENTER_NP_SPOTLIGHT */",
+                "RET_FIND_CENTER_NP_SPOTLIGHT",
+            ),
+        ),
+        (
+            "RET_DRAW_PEDIA_BOMBARD_RANGE",
+            "recomp_0012.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_00E37E48); /* 0x004DDB05: call 0xe37e48 */",
+                "    RECOMP_CALL_RET(sub_00E37E48, 0x004DDB0Au); /* c3x:RET_DRAW_PEDIA_BOMBARD_RANGE */",
+                "RET_DRAW_PEDIA_BOMBARD_RANGE",
+            ),
+        ),
+        (
+            "RET_SET_SELECTED_UNIT_WAIT",
+            "recomp_0013.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_004E4440); /* 0x004E356B: call 0x4e4440 */",
+                "    RECOMP_CALL_RET(sub_004E4440, 0x004E3570u); /* c3x:RET_SET_SELECTED_UNIT_WAIT */",
+                "RET_SET_SELECTED_UNIT_WAIT",
+            ),
+        ),
+        (
+            "RET_OPEN_UNIT_MENU",
+            "recomp_0013.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_0063B9F0); /* 0x004F2735: call 0x63b9f0 */",
+                "    RECOMP_CALL_RET(sub_0063B9F0, 0x004F273Au); /* c3x:RET_OPEN_UNIT_MENU */",
+                "RET_OPEN_UNIT_MENU",
+            ),
+        ),
+        (
+            "RET_SETUP_INITIAL_GOLD_ASK",
+            "recomp_0015.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_ICALL(MEM32(eax + 0x170)); /* 0x00513347: call dword ptr [eax + 0x170] */",
+                "    RECOMP_ICALL_RET(MEM32(eax + 0x170), 0x0051334Du); /* c3x:RET_SETUP_INITIAL_GOLD_ASK */",
+                "RET_SETUP_INITIAL_GOLD_ASK",
+            ),
+        ),
+        (
+            "RET_SETUP_INITIAL_GOLD_OFFER",
+            "recomp_0015.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_ICALL(MEM32(eax + 0x170)); /* 0x00513668: call dword ptr [eax + 0x170] */",
+                "    RECOMP_ICALL_RET(MEM32(eax + 0x170), 0x0051366Eu); /* c3x:RET_SETUP_INITIAL_GOLD_OFFER */",
+                "RET_SETUP_INITIAL_GOLD_OFFER",
+            ),
+        ),
+        (
+            "RET_SETUP_MODIFY_GOLD_ASK",
+            "recomp_0015.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_ICALL(MEM32(eax + 0x170)); /* 0x00515D9B: call dword ptr [eax + 0x170] */",
+                "    RECOMP_ICALL_RET(MEM32(eax + 0x170), 0x00515DA1u); /* c3x:RET_SETUP_MODIFY_GOLD_ASK */",
+                "RET_SETUP_MODIFY_GOLD_ASK",
+            ),
+        ),
+        (
+            "RET_SETUP_MODIFY_GOLD_OFFER",
+            "recomp_0015.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_ICALL(MEM32(eax + 0x170)); /* 0x00516002: call dword ptr [eax + 0x170] */",
+                "    RECOMP_ICALL_RET(MEM32(eax + 0x170), 0x00516008u); /* c3x:RET_SETUP_MODIFY_GOLD_OFFER */",
+                "RET_SETUP_MODIFY_GOLD_OFFER",
+            ),
+        ),
+        (
+            "RET_SMALL_WONDER_FREE_IMPROVS",
+            "recomp_0021.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_00543650); /* 0x00566533: call 0x543650 */",
+                "    RECOMP_CALL_RET(sub_00543650, 0x00566538u); /* c3x:RET_SMALL_WONDER_FREE_IMPROVS */",
+                "RET_SMALL_WONDER_FREE_IMPROVS",
+            ),
+        ),
+        (
+            "RET_DESPAWN_BOUNCE_TRESPASSING",
+            "recomp_0022.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_005CA720); /* 0x00571D7E: call 0x5ca720 */",
+                "    RECOMP_CALL_RET(sub_005CA720, 0x00571D83u); /* c3x:RET_DESPAWN_BOUNCE_TRESPASSING */",
+                "RET_DESPAWN_BOUNCE_TRESPASSING",
+            ),
+        ),
+        (
+            "RET_UNLOCK_TECH_AT_INIT_1",
+            "recomp_0022.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_0056D9E0); /* 0x005747ED: call 0x56d9e0 */",
+                "    RECOMP_CALL_RET(sub_0056D9E0, 0x005747F2u); /* c3x:RET_UNLOCK_TECH_AT_INIT_1 */",
+                "RET_UNLOCK_TECH_AT_INIT_1",
+            ),
+        ),
+        (
+            "RET_UNLOCK_TECH_AT_INIT_3",
+            "recomp_0022.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_0056D9E0); /* 0x00574875: call 0x56d9e0 */",
+                "    RECOMP_CALL_RET(sub_0056D9E0, 0x0057487Au); /* c3x:RET_UNLOCK_TECH_AT_INIT_3 */",
+                "RET_UNLOCK_TECH_AT_INIT_3",
+            ),
+        ),
+        (
+            "RET_UNLOCK_TECH_AT_INIT_2",
+            "recomp_0022.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_0056D9E0); /* 0x00574CD6: call 0x56d9e0 */",
+                "    RECOMP_CALL_RET(sub_0056D9E0, 0x00574CD6u); /* c3x:RET_UNLOCK_TECH_AT_INIT_2 */",
+                "RET_UNLOCK_TECH_AT_INIT_2",
+            ),
+        ),
+        (
+            "RET_LOAD_SCENARIO_RESUME_SAVE_2",
+            "recomp_0024.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_005A8660); /* 0x005A886D: call 0x5a8660 */",
+                "    RECOMP_CALL_RET(sub_005A8660, 0x005A8872u); /* c3x:RET_LOAD_SCENARIO_RESUME_SAVE_2 */",
+                "RET_LOAD_SCENARIO_RESUME_SAVE_2",
+            ),
+        ),
+        (
+            "RET_LOAD_SCENARIO_PREVIEW",
+            "recomp_0024.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_005A8660); /* 0x005A8FD4: call 0x5a8660 */",
+                "    RECOMP_CALL_RET(sub_005A8660, 0x005A8FD9u); /* c3x:RET_LOAD_SCENARIO_PREVIEW */",
+                "RET_LOAD_SCENARIO_PREVIEW",
+            ),
+        ),
+        (
+            "RET_DESPAWN_NUKE_DAMAGE",
+            "recomp_0026.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_00E31D1C); /* 0x005C3199: call 0xe31d1c */",
+                "    RECOMP_CALL_RET(sub_00E31D1C, 0x005C319Eu); /* c3x:RET_DESPAWN_NUKE_DAMAGE */",
+                "RET_DESPAWN_NUKE_DAMAGE",
+            ),
+        ),
+        (
+            "RET_DESPAWN_DO_CAPTURE_UNITS",
+            "recomp_0026.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_005CA720); /* 0x005C6E73: call 0x5ca720 */",
+                "    RECOMP_CALL_RET(sub_005CA720, 0x005C6E78u); /* c3x:RET_DESPAWN_DO_CAPTURE_UNITS */",
+                "RET_DESPAWN_DO_CAPTURE_UNITS",
+            ),
+        ),
+        (
+            "RET_DESPAWN_RECURSIVE",
+            "recomp_0026.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_005CA720); /* 0x005CABEC: call 0x5ca720 */",
+                "    RECOMP_CALL_RET(sub_005CA720, 0x005CABF1u); /* c3x:RET_DESPAWN_RECURSIVE */",
+                "RET_DESPAWN_RECURSIVE",
+            ),
+        ),
+        (
+            "RET_DESPAWN_TRY_FLYING_OVER_TILE",
+            "recomp_0027.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_CALL(sub_005CA720); /* 0x005D5EB6: call 0x5ca720 */",
+                "    RECOMP_CALL_RET(sub_005CA720, 0x005D5EBBu); /* c3x:RET_DESPAWN_TRY_FLYING_OVER_TILE */",
+                "RET_DESPAWN_TRY_FLYING_OVER_TILE",
+            ),
+        ),
+        (
+            "RET_MANAGE_CITY_AFTER_POLLUTION",
+            "recomp_0027.c",
+            lambda t: _replace_once(
+                t,
+                "    RECOMP_ICALL(MEM32(edx + 0x38)); /* 0x005E9938: call dword ptr [edx + 0x38] */",
+                "    RECOMP_ICALL_RET(MEM32(edx + 0x38), 0x005E993Bu); /* c3x:RET_MANAGE_CITY_AFTER_POLLUTION */",
+                "RET_MANAGE_CITY_AFTER_POLLUTION",
+            ),
+        ),
     ]
 
 
 def _patch_houseboat(text):
+    if "/* c3x:HOUSEBOAT_BUG_PATCH */" in text:
+        return text
     pat = re.compile(
         r"(L_0045C56F:\n)(.*?RECOMP_CALL\(sub_005E0900\);[^\n]*\n    RECOMP_FLAGS_IN\(\);\n)(?=    edx = MEM32\(eax\); /\* 0x0045C596:)",
         re.S,

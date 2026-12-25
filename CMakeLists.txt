@@ -62,6 +62,7 @@ if(EMSCRIPTEN)
   set(WASM_COMPILE_OPTIONS
       -pthread
       -mtail-call
+      -msimd128
       -fwasm-exceptions
       -sSUPPORT_LONGJMP=wasm
       -fno-strict-aliasing
