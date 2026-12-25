@@ -46,7 +46,7 @@ if(EMSCRIPTEN)
   file(GLOB WEB_COMMON_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/web/*.c")
   list(FILTER WEB_COMMON_SOURCES EXCLUDE REGEX "(main_wasm|harness_main)\\.c$")
 
-  set(GEN_OPT "-O2" CACHE STRING "optimisation for the generated C")
+  set(GEN_OPT "-O3" CACHE STRING "optimisation for the generated C")
   set(WASM_INCLUDES
       "${CMAKE_SOURCE_DIR}/src/web"
       "${CMAKE_SOURCE_DIR}/src/linux"
@@ -63,6 +63,7 @@ if(EMSCRIPTEN)
       -pthread
       -mtail-call
       -msimd128
+      -flto=thin
       -fwasm-exceptions
       -sSUPPORT_LONGJMP=wasm
       -fno-strict-aliasing
@@ -70,12 +71,17 @@ if(EMSCRIPTEN)
       -sUSE_SDL=2
       -sUSE_SDL_TTF=2
       -g0
-      -O2)
+      -O3)
   set(WASM_LINK_OPTIONS
       -pthread
       -mtail-call
+      -msimd128
+      -flto=thin
+      -Wl,--thinlto-jobs=6
       -fwasm-exceptions
       -sSUPPORT_LONGJMP=wasm
+      -sENVIRONMENT=web,worker
+      -sMIN_CHROME_VERSION=137
       -sPROXY_TO_PTHREAD=1
       -sPTHREAD_POOL_SIZE=12
       -sPTHREAD_POOL_SIZE_STRICT=2
@@ -91,7 +97,7 @@ if(EMSCRIPTEN)
       -sEXIT_RUNTIME=0
       -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_civ3_init_vfs,_civ3_notify_save_change,_civ3_set_launch_opts,_civ3_set_c3x_config,_emscripten_html5_remove_all_event_listeners
       -sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToUTF8,HEAPU8,HEAPU32,HEAP32,lengthBytesUTF8,wasmMemory
-      -O2
+      -O3
       -g0
       -sASSERTIONS=0
       -sSTACK_OVERFLOW_CHECK=0)
@@ -120,7 +126,7 @@ if(EMSCRIPTEN)
   target_compile_definitions(civ3_wasm PRIVATE ${WASM_DEFINES})
   target_compile_options(civ3_wasm PRIVATE ${WASM_COMPILE_OPTIONS})
   set_source_files_properties(src/web/tradenetx_shim.cpp
-      PROPERTIES COMPILE_OPTIONS "-std=c++17;-O2;-w")
+      PROPERTIES COMPILE_OPTIONS "-std=c++17;-O3;-w")
   set_source_files_properties(${GEN_SOURCES} ${DLL_SOURCES}
       PROPERTIES COMPILE_OPTIONS "-w;${GEN_OPT}")
   target_link_options(civ3_wasm PRIVATE ${WASM_LINK_OPTIONS})
