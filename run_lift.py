@@ -122,7 +122,30 @@ def main():
         t0 = time.time()
         info = analyze_pe(args.exe)
         entry = info.image_base + info.entry_point_rva
-        seed_addrs = [e['address'] for e in json.load(open(seeds))] if os.path.exists(seeds) else ()
+        seed_addrs = [e['address'] for e in json.load(open(seeds))] if os.path.exists(seeds) else []
+        if not args.module:
+            import struct
+            import pefile
+            mapped = pefile.PE(args.exe).get_memory_mapped_image()
+            base = info.image_base
+            md_init = Cs(CS_ARCH_X86, CS_MODE_32)
+            init_seeds = set()
+            for va in range(0x0069D000, 0x0069D3F0, 4):
+                if 0 <= va - base and va - base + 4 <= len(mapped):
+                    fn = struct.unpack_from('<I', mapped, va - base)[0]
+                    if info.code_start <= fn < info.code_end and fn not in init_seeds:
+                        init_seeds.add(fn)
+                        off = fn - base
+                        for ins in md_init.disasm(mapped[off:off + 64], fn):
+                            if ins.mnemonic == 'push' and ins.op_str.startswith('0x'):
+                                t = int(ins.op_str, 16)
+                                if info.code_start <= t < info.code_end:
+                                    init_seeds.add(t)
+                            if ins.mnemonic in ('ret', 'jmp'):
+                                break
+            if init_seeds:
+                seed_addrs = sorted(set(seed_addrs) | init_seeds)
+                print('[*] CRT _initterm seeds (incl. pushed ctor/dtor): %d (total seeds: %d)' % (len(init_seeds), len(seed_addrs)))
         st, entry_addrs = lift_image(args.exe, args.catalog, args.out,
                                      seeds=seed_addrs, split=args.split, precise_carry=True)
         part_c = os.path.join(args.out, 'recomp_part.c')
