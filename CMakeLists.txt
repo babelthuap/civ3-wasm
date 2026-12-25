@@ -46,7 +46,7 @@ if(EMSCRIPTEN)
   file(GLOB WEB_COMMON_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/web/*.c")
   list(FILTER WEB_COMMON_SOURCES EXCLUDE REGEX "(main_wasm|harness_main)\\.c$")
 
-  set(GEN_OPT "-O1" CACHE STRING "optimisation for the generated C")
+  set(GEN_OPT "-O2" CACHE STRING "optimisation for the generated C")
   set(WASM_INCLUDES
       "${CMAKE_SOURCE_DIR}/src/web"
       "${CMAKE_SOURCE_DIR}/src/linux"
@@ -56,6 +56,7 @@ if(EMSCRIPTEN)
       RECOMP_RETADDR=0u
       RECOMP_FLAT_MEMORY
       RECOMP_LOCAL_REGS
+      RECOMP_RESOLVE_CACHE=16384
       HLE_FIXED_END=0x01000000u
       _FILE_OFFSET_BITS=64)
   set(WASM_COMPILE_OPTIONS
@@ -68,7 +69,7 @@ if(EMSCRIPTEN)
       -sUSE_SDL=2
       -sUSE_SDL_TTF=2
       -g0
-      -O1)
+      -O2)
   set(WASM_LINK_OPTIONS
       -pthread
       -mtail-call
@@ -80,9 +81,8 @@ if(EMSCRIPTEN)
       -sGLOBAL_BASE=16777216
       -sSTACK_SIZE=262144
       -sDEFAULT_PTHREAD_STACK_SIZE=2097152
-      -sINITIAL_MEMORY=268435456
-      -sALLOW_MEMORY_GROWTH=1
-      -sMAXIMUM_MEMORY=536870912
+      -sINITIAL_MEMORY=402653184
+      -sALLOW_MEMORY_GROWTH=0
       -sUSE_SDL=2
       -sUSE_SDL_TTF=2
       -sERROR_ON_UNDEFINED_SYMBOLS=1
@@ -90,10 +90,10 @@ if(EMSCRIPTEN)
       -sEXIT_RUNTIME=0
       -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_civ3_init_vfs,_civ3_notify_save_change,_civ3_set_launch_opts
       -sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToUTF8,HEAPU8,HEAPU32,HEAP32,lengthBytesUTF8,wasmMemory
-      -O0
-      --profiling-funcs
-      -sASSERTIONS=1
-      -sSTACK_OVERFLOW_CHECK=2)
+      -O2
+      -g0
+      -sASSERTIONS=0
+      -sSTACK_OVERFLOW_CHECK=0)
 
   # M0b 5-second self-test harness (no lifted game code).
   add_executable(civ3_harness
