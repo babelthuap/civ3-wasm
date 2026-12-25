@@ -23,7 +23,9 @@
 #include <pthread.h>
 #include <sys/stat.h>
 #include <emscripten/emscripten.h>
+#include <emscripten/html5.h>
 #include <emscripten/stack.h>
+#include <emscripten/threading.h>
 
 #ifndef HLE_FIXED_END
 #define HLE_FIXED_END 0x02800000u
@@ -117,11 +119,13 @@ static void screen_mode(int w, int h) {
     if (w == g_screen_w && h == g_screen_h) return;
     uint32_t *px = (uint32_t *)calloc((size_t)w * (size_t)h, 4);
     if (!px) hle_fatal("out of memory for %dx%d screen buffer", w, h);
+    uint32_t *old = g_screen;
     hle_gdi_window_surface((uint8_t *)px, w, h, w * 4, 32);
     hle_set_screen_size(w, h);
     g_screen = px;
     g_screen_w = w;
     g_screen_h = h;
+    free(old);
     fprintf(stderr, "[screen] %dx%d\n", w, h);
 }
 
@@ -546,10 +550,33 @@ static void apply_launch_ini_opts(const char *path) {
 
 /* ---- entry point --------------------------------------------------------- */
 
+static void on_alloc_fail(const char *what, uint32_t n) {
+    int nres = 0;
+    uint32_t rbytes = 0;
+    hle_vm_stats(&nres, &rbytes);
+    fprintf(stderr, "[FATAL-OOM] guest alloc failed: %s (%u bytes) res_count=%d res_bytes=%u sub_%08X import=%s\n",
+            what ? what : "?", n, nres, rbytes, g_cur_func, g_cur_import ? g_cur_import : "(none)");
+}
+
+static void remove_html5_listeners_on_main(void) {
+    emscripten_html5_remove_all_event_listeners();
+}
+
+static void on_hle_exit(int code) {
+    (void)code;
+    if (emscripten_is_main_runtime_thread()) {
+        emscripten_html5_remove_all_event_listeners();
+    } else {
+        emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, remove_html5_listeners_on_main);
+    }
+}
+
 int main(int argc, char **argv) {
     const char *exe = CIV3_HOST_EXE;
     const char *work = CIV3_HOST_WORK;
     setvbuf(stderr, NULL, _IONBF, 0);
+    hle_on_alloc_fail = on_alloc_fail;
+    hle_on_exit = on_hle_exit;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--headless")) g_headless = 1;

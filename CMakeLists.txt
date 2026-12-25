@@ -82,14 +82,14 @@ if(EMSCRIPTEN)
       -sGLOBAL_BASE=41943040
       -sSTACK_SIZE=262144
       -sDEFAULT_PTHREAD_STACK_SIZE=2097152
-      -sINITIAL_MEMORY=469762048
+      -sINITIAL_MEMORY=536870912
       -sALLOW_MEMORY_GROWTH=0
       -sUSE_SDL=2
       -sUSE_SDL_TTF=2
       -sERROR_ON_UNDEFINED_SYMBOLS=1
       -sALLOW_BLOCKING_ON_MAIN_THREAD=0
       -sEXIT_RUNTIME=0
-      -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_civ3_init_vfs,_civ3_notify_save_change,_civ3_set_launch_opts,_civ3_set_c3x_config
+      -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_civ3_init_vfs,_civ3_notify_save_change,_civ3_set_launch_opts,_civ3_set_c3x_config,_emscripten_html5_remove_all_event_listeners
       -sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToUTF8,HEAPU8,HEAPU32,HEAP32,lengthBytesUTF8,wasmMemory
       -O2
       -g0

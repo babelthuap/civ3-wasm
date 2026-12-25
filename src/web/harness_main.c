@@ -19,6 +19,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <emscripten/emscripten.h>
 #include <emscripten/stack.h>
@@ -218,6 +219,84 @@ static int test_opfs_roundtrip(void) {
     return 0;
 }
 
+static void *guest_thread_worker(void *arg) {
+    (void)arg;
+    mach_enter();
+    uint32_t m = hle_scratch_mark();
+    uint32_t p = hle_scratch(1024);
+    if (p) memset(hle_ptr(p), 0x5A, 1024);
+    hle_scratch_release(m);
+    mach_leave();
+    return NULL;
+}
+
+static int test_thread_stack_cleanup(void) {
+    int nres0 = 0, nres1 = 0;
+    uint32_t bytes0 = 0, bytes1 = 0;
+    hle_vm_stats(&nres0, &bytes0);
+
+    for (int i = 0; i < 32; i++) {
+        pthread_t t;
+        if (pthread_create(&t, NULL, guest_thread_worker, NULL) != 0) {
+            fprintf(stderr, "[harness] FAIL: pthread_create failed at iter %d\n", i);
+            return -1;
+        }
+        pthread_join(t, NULL);
+    }
+
+    hle_vm_stats(&nres1, &bytes1);
+    if (nres1 != nres0 || bytes1 != bytes0) {
+        fprintf(stderr, "[harness] FAIL: guest thread VM leak across 32 threads: res %d->%d bytes %u->%u\n",
+                nres0, nres1, bytes0, bytes1);
+        return -1;
+    }
+    fprintf(stderr, "[harness] OK: 32 guest-thread stack/scratch cleanup cycles leaked 0 bytes (res=%d, bytes=%u)\n",
+            nres1, bytes1);
+    return 0;
+}
+
+static int test_vfs_dup_live_size(void) {
+    const char *p = "/opfs/save/_harness_dup.tmp";
+    static const char payload[] = "DupLiveSizeCheck_1234567890!";
+    const size_t plen = sizeof payload - 1;
+
+    hle_vfs_unlink(p);
+    int fd1 = hle_vfs_open(p, O_CREAT | O_TRUNC | O_RDWR, 0644);
+    if (fd1 < 0) {
+        fprintf(stderr, "[harness] FAIL: hle_vfs_open(%s) errno=%d\n", p, errno);
+        return -1;
+    }
+    int fd2 = hle_vfs_dup(fd1);
+    if (fd2 < 0) {
+        fprintf(stderr, "[harness] FAIL: hle_vfs_dup errno=%d\n", errno);
+        hle_vfs_close(fd1);
+        hle_vfs_unlink(p);
+        return -1;
+    }
+    ssize_t wr = hle_vfs_write(fd2, payload, plen);
+    if (wr != (ssize_t)plen) {
+        fprintf(stderr, "[harness] FAIL: hle_vfs_write(dup) wrote %zd != %zu\n", wr, plen);
+        hle_vfs_close(fd2);
+        hle_vfs_close(fd1);
+        hle_vfs_unlink(p);
+        return -1;
+    }
+    struct stat st;
+    int rc_fstat = hle_vfs_fstat(fd1, &st);
+    off_t end_off = hle_vfs_lseek(fd1, 0, SEEK_END);
+    hle_vfs_close(fd2);
+    hle_vfs_close(fd1);
+    hle_vfs_unlink(p);
+
+    if (rc_fstat != 0 || (size_t)st.st_size != plen || (size_t)end_off != plen) {
+        fprintf(stderr, "[harness] FAIL: hle_vfs_dup stale size (fstat_rc=%d st_size=%lld seek_end=%lld want=%zu)\n",
+                rc_fstat, (long long)st.st_size, (long long)end_off, plen);
+        return -1;
+    }
+    fprintf(stderr, "[harness] OK: hle_vfs_dup live size passed (%zu bytes)\n", plen);
+    return 0;
+}
+
 static void blit_text_to_fb(uint32_t *fb, int fbw, int fbh, SDL_Surface *txt, int dstx, int dsty) {
     if (!txt) return;
     SDL_Surface *rgba = SDL_ConvertSurfaceFormat(txt, SDL_PIXELFORMAT_ARGB8888, 0);
@@ -320,6 +399,8 @@ int main(int argc, char **argv) {
     if (!font_buf) fails++;
 
     if (test_opfs_roundtrip() != 0) fails++;
+    if (test_thread_stack_cleanup() != 0) fails++;
+    if (test_vfs_dup_live_size() != 0) fails++;
     if (test_screen_and_font(font_buf, font_len) != 0) fails++;
     free(font_buf);
 
