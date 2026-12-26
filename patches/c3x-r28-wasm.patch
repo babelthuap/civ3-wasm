@@ -1,0 +1,766 @@
+diff --git a/Trade Net X/TradeNetX.cpp b/Trade Net X/TradeNetX.cpp
+index 2a8da4b..d23b1fd 100644
+--- a/Trade Net X/TradeNetX.cpp	
++++ b/Trade Net X/TradeNetX.cpp	
+@@ -6,14 +6,22 @@
+ #include <queue>
+ #include <algorithm>
+ 
++#ifndef C3X_WASM_HOST
+ #define NOVIRTUALKEYCODES // Keycodes defined in Civ3Conquests.h instead
+ #include "windows.h"
++#endif
+ 
+ typedef unsigned char byte;
+ 
++#ifndef C3X_WASM_CIV3_HPP_INCLUDED
+ #include "Civ3Conquests.hpp"
++#endif
+ 
++#ifdef C3X_WASM_HOST
++#define EXPORT_PROC static
++#else
+ #define EXPORT_PROC extern "C" __declspec(dllexport)
++#endif
+ 
+ int const * bin_addrs = NULL;
+ 
+@@ -444,7 +452,11 @@ EXPORT_PROC
+ void
+ destroy_tnx_cache (void * tnx_cache)
+ {
++#ifdef C3X_WASM_HOST
++	delete (TNXCache *)tnx_cache;
++#else
+ 	delete tnx_cache;
++#endif
+ }
+ 
+ EXPORT_PROC
+@@ -496,8 +508,13 @@ get_tile_info (UShortLayer * tile_info, int x, int y)
+ 		Tile * tile = tile_at (x, y);
+ 		info = TI_INFO_SET;
+ 
++#ifdef C3X_WASM_HOST
++		if (tnx_call_thiscall((uint32_t)(uintptr_t)tile->vtable->m35_Check_Is_Water, tile)) {
++			SquareTypes terrain_type = (SquareTypes)tnx_call_thiscall((uint32_t)(uintptr_t)tile->vtable->m50_Get_Square_BaseType, tile);
++#else
+ 		if (tile->vtable->m35_Check_Is_Water (tile)) {
+ 			SquareTypes terrain_type = tile->vtable->m50_Get_Square_BaseType (tile);
++#endif
+ 			if      (terrain_type == SQ_Coast) info |= TI_COAST;
+ 			else if (terrain_type == SQ_Sea)   info |= TI_SEA;
+ 			else if (terrain_type == SQ_Ocean) info |= TI_OCEAN;
+@@ -507,7 +524,11 @@ get_tile_info (UShortLayer * tile_info, int x, int y)
+ 
+ 		bool any_units_on_tile = false; {
+ 			if (p_units->Units != NULL) {
++#ifdef C3X_WASM_HOST
++				int tile_unit_id = (int)tnx_call_thiscall((uint32_t)(uintptr_t)tile->vtable->m40_get_TileUnit_ID, tile);
++#else
+ 				int tile_unit_id = tile->vtable->m40_get_TileUnit_ID (tile);
++#endif
+ 				int unit_id = TileUnits_TileUnitID_to_UnitID (p_tile_units, tile_unit_id, NULL);
+ 				any_units_on_tile = (unit_id >= 0) && (unit_id <= p_units->LastIndex) &&
+ 					((int)p_units->Units[unit_id].Unit > offsetof (Unit, Body));
+@@ -515,14 +536,26 @@ get_tile_info (UShortLayer * tile_info, int x, int y)
+ 		}
+ 		info |= any_units_on_tile ? TI_HAS_UNIT : 0;
+ 
++#ifdef C3X_WASM_HOST
++		info = TI_SET_OWNER (info, (int)(signed char)tnx_call_thiscall((uint32_t)(uintptr_t)tile->vtable->m38_Get_Territory_OwnerID, tile));
++#else
+ 		info = TI_SET_OWNER (info, tile->vtable->m38_Get_Territory_OwnerID (tile));
++#endif
+ 
+ 		bool has_road; {
+ 			int tech_req_civ_id = -1;
+ 			if (tile->CityID != -1)
++#ifdef C3X_WASM_HOST
++				tech_req_civ_id = (int)tnx_call_thiscall((uint32_t)(uintptr_t)tile->vtable->m69_get_Tile_City_CivID, tile);
++#else
+ 				tech_req_civ_id = tile->vtable->m69_get_Tile_City_CivID (tile);
++#endif
+ 			else if (Tile_has_colony (tile))
++#ifdef C3X_WASM_HOST
++				tech_req_civ_id = (int)tnx_call_thiscall((uint32_t)(uintptr_t)tile->vtable->m70_Get_Tile_Building_OwnerID, tile);
++#else
+ 				tech_req_civ_id = tile->vtable->m70_Get_Tile_Building_OwnerID (tile);
++#endif
+ 
+ 			if ((tech_req_civ_id < 0) ||
+ 			    Leader_has_tech (&leaders[tech_req_civ_id], p_bic_data->WorkerJobs[WJ_Build_Road].RequireID))
+diff --git a/default.c3x_config.ini b/default.c3x_config.ini
+index 34c4cd2..55a2a6c 100644
+--- a/default.c3x_config.ini
++++ b/default.c3x_config.ini
+@@ -1155,7 +1155,7 @@ unit_visibility_rules = [Sea: 2 when-fortified-same-continent]
+ [==================]
+ 
+ ; If a tile has a forest, render it on top of roads and railroads, instead of underneath them.
+-draw_forests_over_roads_and_railroads = true
++draw_forests_over_roads_and_railroads = false
+ 
+ ; This allows you to set a victory animation for air units. Can be set to the name of any animation that is loaded by the game, specifically one of:
+ ;   blank, default, run, attack1, attack2, attack3, death, fortify, fidget, victory, capture, fortress, build, road, mine, irrigate, jungle, forest, plant
+@@ -1164,7 +1164,7 @@ draw_forests_over_roads_and_railroads = true
+ aircraft_victory_animation = none
+ 
+ ; Enables naming tiles via the right-click menu and displays those names on the map.
+-enable_named_tiles = true
++enable_named_tiles = false
+ 
+ ; Enables custom tile FLC animations for terrain types and resources.
+ enable_custom_animations = false
+diff --git a/source/ep.c b/source/ep.c
+index f86c8a3..3a054f5 100644
+--- a/source/ep.c
++++ b/source/ep.c
+@@ -26,7 +26,7 @@
+ // know that for sure.
+ // [*] Another option would be to change the PE's image base, but that would ruin all of the offsets. They could be adjusted
+ //     to compensate, but I think this solution with the low address buffer is easier & simpler.
+-char low_addr_buf[30000000];
++char low_addr_buf[40000000];
+ 
+ TCCState * (LIBTCCAPI * tcc__new)              ();
+ void       (LIBTCCAPI * tcc__delete)           (TCCState *);
+@@ -97,14 +97,16 @@ temp_format (char const * str, ...)
+ void
+ quit_on_error (char const * err_str)
+ {
+-#ifdef C3X_TEST_INJECTED_CODE_COMPILE
++#if defined(C3X_TEST_INJECTED_CODE_COMPILE) || defined(C3X_HEADLESS_INSTALL)
+ 	fprintf (stderr, "%s\n", err_str);
++#ifdef C3X_TEST_INJECTED_CODE_COMPILE
+ 	if (civ_proc) {
+ 		TerminateProcess (civ_proc, 1);
+ 		CloseHandle (civ_proc);
+ 	}
+ 	if (civ_thread)
+ 		CloseHandle (civ_thread);
++#endif
+ #else
+ 	MessageBox (NULL, err_str, NULL, MB_ICONERROR);
+ #endif
+@@ -432,6 +434,149 @@ alloc_prog_memory (char const * name, void * location, int size, enum mem_access
+ #endif
+ }
+ 
++#if defined(C3X_INSTALL) && defined(C3X_HEADLESS_INSTALL)
++static void *
++alloc_bss_prog_memory (char const * name, int size)
++{
++	IMAGE_SECTION_HEADER * last_sect = &civ_exe.sections[civ_exe.coff->NumberOfSections - 1];
++	int virt_addr = align_pow2 (civ_exe.opt->SectionAlignment, last_sect->VirtualAddress + last_sect->Misc.VirtualSize);
++	int vsize = align_pow2 (civ_exe.opt->SectionAlignment, size);
++
++	IMAGE_SECTION_HEADER new_section = {
++		.Name = {0},
++		.Misc.VirtualSize = vsize,
++		.VirtualAddress = virt_addr,
++		.SizeOfRawData = 0,
++		.PointerToRawData = 0,
++		.PointerToRelocations = 0,
++		.PointerToLinenumbers = 0,
++		.NumberOfRelocations = 0,
++		.NumberOfLinenumbers = 0,
++		.Characteristics = IMAGE_SCN_CNT_UNINITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE
++	};
++	strncpy (new_section.Name, name, IMAGE_SIZEOF_SHORT_NAME);
++	int i_new_section = (civ_exe.coff->NumberOfSections)++;
++	memcpy (&civ_exe.sections[i_new_section], &new_section, sizeof new_section);
++
++	recompute_civ_pe_sizes (&civ_exe);
++
++	return (void *)(virt_addr + civ_exe.opt->ImageBase);
++}
++
++struct json_sym_ctx {
++	FILE * f;
++	int first;
++};
++
++static void
++dump_symbol_json (void * vp, char const * name, void const * val)
++{
++	struct json_sym_ctx * ctx = (struct json_sym_ctx *)vp;
++	if (! name || ! *name) return;
++	fprintf (ctx->f, "%s    {\"name\": \"%s\", \"va\": \"0x%08X\"}", ctx->first ? "" : ",\n", name, (unsigned)(uintptr_t)val);
++	ctx->first = 0;
++}
++
++static int
++find_prog_obj_addr (struct civ_prog_object const * objs, int count, char const * name)
++{
++	for (int n = count - 1; n >= 0; n--) {
++		if (0 == strcmp (objs[n].name, name))
++			return objs[n].addr;
++	}
++	return 0;
++}
++
++static byte *
++emit_branch_ep (byte * cursor, void const * target, int is_call)
++{
++	int off = (int)target - ((int)cursor + 5);
++	*cursor++ = is_call ? 0xE8 : 0xE9;
++	return int_to_bytes (cursor, off);
++}
++
++static void
++static_patch_trade_net_steam (char const * mod_full_dir, int p_old, int p_new, int lifted_limit, int lifted_exp)
++{
++	char * txt = ep_file_to_string (mod_full_dir, "source\\trade_net_addresses.txt");
++	int const ref_count = 315;
++	int const instr_gog = 22;
++	int const instr_steam = 23;
++	int const instr_pcg = 22;
++	int const total = ref_count * 3 + instr_gog + instr_steam + instr_pcg;
++	int * vals = malloc (total * sizeof (int));
++	int loaded = 0;
++	char * cur = txt;
++	while (*cur) {
++		if (*cur == '#') {
++			while (*cur && *cur != '\n') cur++;
++			if (*cur == '\n') cur++;
++			continue;
++		}
++		while (*cur == ' ' || *cur == '\t' || *cur == '\r') cur++;
++		if (*cur == '\n') { cur++; continue; }
++		if (*cur == '\0') break;
++		char * end = NULL;
++		long v = strtol (cur, &end, 0);
++		REQUIRE (end != cur, "Failed parsing trade_net_addresses.txt");
++		REQUIRE (loaded < total, "Too many entries in trade_net_addresses.txt");
++		vals[loaded++] = (int)v;
++		cur = end;
++	}
++	REQUIRE (loaded == total, format ("Expected %d entries in trade_net_addresses.txt, got %d", total, loaded));
++	free (txt);
++
++	int * refs = &vals[ref_count + instr_gog];
++	int * addrs = &vals[2 * ref_count + instr_gog];
++	int p_old_data2 = p_old + 0x20;
++
++	for (int n = 0; n < ref_count; n++) {
++		byte * instr = get_exe_ptr ((void *)refs[n]);
++		int offset;
++		if ((instr[0] == 0xB9) && (int_from_bytes (&instr[1]) == p_old))
++			int_to_bytes (&instr[1], p_new);
++		else if ((instr[0] == 0xC7) && (instr[1] == 0x05) && (int_from_bytes (&instr[2]) == p_old))
++			int_to_bytes (&instr[2], p_new);
++		else if ((instr[0] == 0x81) && (instr[1] == 0xFE) && (int_from_bytes (&instr[2]) == p_old))
++			;
++		else if ((instr[0] == 0x81) && (instr[1] == 0xFF) && (int_from_bytes (&instr[2]) == p_old))
++			;
++		else if ((instr[0] == 0x81) && (instr[1] == 0xFA) && (int_from_bytes (&instr[2]) == p_old_data2))
++			;
++		else if (((instr[0] == 0xA3) || (instr[0] == 0xA1)) &&
++		         (offset = int_from_bytes (&instr[1]) - p_old, (offset >= 0) && (offset < 100)))
++			int_to_bytes (&instr[1], p_new + offset);
++		else if ((instr[0] == 0x89) && ((instr[1] >= 0x0D) && (instr[1] <= 0x3D)) &&
++		         (offset = int_from_bytes (&instr[2]) - p_old, (offset >= 0) && (offset < 100)))
++			int_to_bytes (&instr[2], p_new + offset);
++		else if ((instr[0] == 0x8B) && ((instr[1] == 0x35) || (instr[1] == 0x3D) || (instr[1] == 0x0D)) &&
++		         (offset = int_from_bytes (&instr[2]) - p_old, (offset >= 0) && (offset < 100)))
++			int_to_bytes (&instr[2], p_new + offset);
++		else
++			THROW (format ("Can't move trade net ref at 0x%x (opcode %02X %02X)", refs[n], instr[0], instr[1]));
++	}
++
++	for (int n = 0; n < instr_steam; n++) {
++		byte * instr = get_exe_ptr ((void *)addrs[n]);
++		if ((instr[0] == 0xC1) && (instr[1] >= 0xE0) && (instr[1] <= 0xE7)) {
++			instr[2] = lifted_exp + ((instr[2] == 11) ? 2 : 0);
++		} else if ((instr[0] == 0x81) && (instr[1] >= 0xC0) && (instr[1] <= 0xC7)) {
++			int amount = int_from_bytes (&instr[2]);
++			int_to_bytes (&instr[2], (amount == 512) ? lifted_limit : 4 * lifted_limit);
++		} else if ((instr[0] == 0x8D) && (instr[1] == 0x9C) && (instr[2] == 0x90)) {
++			int_to_bytes (&instr[3], 4 * lifted_limit + 0x38);
++		} else if (instr[0] == 0xB9) {
++			int_to_bytes (&instr[1], lifted_limit * lifted_limit);
++		} else {
++			THROW (format ("Can't patch trade net stride at 0x%x (opcode %02X %02X)", addrs[n], instr[0], instr[1]));
++		}
++	}
++	free (vals);
++	printf ("[c3x-ep] statically relocated Trade_Net: 0x%08X -> 0x%08X (limit=%d, %d refs, %d strides)\n",
++	        (unsigned)p_old, (unsigned)p_new, lifted_limit, ref_count, instr_steam);
++}
++#endif
++
+ void
+ set_prog_mem_protection (void * addr, int size, enum mem_access access)
+ {
+@@ -1016,32 +1161,42 @@ ENTRY_POINT ()
+ 
+ 	// Again, this time for the bit of code that captures the TradeOffer object pointer when a gold trade on the table is modified
+ 	ASSERT (i_next_free_inlead < inleads_capacity);
+-	tcc__define_symbol (tcc, "ADDR_CAPTURE_MODIFIED_GOLD_TRADE", temp_format ("((void *)0x%x)", (int)&inleads[i_next_free_inlead]));
++	byte * addr_capture_modified_gold_trade = (byte *)&inleads[i_next_free_inlead];
++	tcc__define_symbol (tcc, "ADDR_CAPTURE_MODIFIED_GOLD_TRADE", temp_format ("((void *)0x%x)", (int)addr_capture_modified_gold_trade));
+ 	i_next_free_inlead++;
+ 
+ 	// Again, this time for the airlocks to filter zone of control candidates. Need two b/c there are separate loops for land and sea units.
+ 	ASSERT (i_next_free_inlead + 1 < inleads_capacity);
+-	tcc__define_symbol (tcc, "ADDR_SEA_ZOC_FILTER_AIRLOCK" , temp_format ("((void *)0x%x)", (int)&inleads[i_next_free_inlead    ]));
+-	tcc__define_symbol (tcc, "ADDR_LAND_ZOC_FILTER_AIRLOCK", temp_format ("((void *)0x%x)", (int)&inleads[i_next_free_inlead + 1]));
++	byte * addr_sea_zoc_filter_airlock  = (byte *)&inleads[i_next_free_inlead    ];
++	byte * addr_land_zoc_filter_airlock = (byte *)&inleads[i_next_free_inlead + 1];
++	tcc__define_symbol (tcc, "ADDR_SEA_ZOC_FILTER_AIRLOCK" , temp_format ("((void *)0x%x)", (int)addr_sea_zoc_filter_airlock));
++	tcc__define_symbol (tcc, "ADDR_LAND_ZOC_FILTER_AIRLOCK", temp_format ("((void *)0x%x)", (int)addr_land_zoc_filter_airlock));
+ 	i_next_free_inlead += 2;
+ 
+ 	// Again to replace the call to get_pixel in draw_city_dot b/c the instruction is too small to edit with repl_call
+ 	ASSERT (i_next_free_inlead + 1 < inleads_capacity);
+-	tcc__define_symbol (tcc, "ADDR_INLEAD_FOR_CITY_DOT_DRAW_PIXEL_REPL", temp_format ("((void *)0x%x)", (int)&inleads[i_next_free_inlead]));
++	byte * addr_city_dot_repl = (byte *)&inleads[i_next_free_inlead];
++	tcc__define_symbol (tcc, "ADDR_INLEAD_FOR_CITY_DOT_DRAW_PIXEL_REPL", temp_format ("((void *)0x%x)", (int)addr_city_dot_repl));
+ 	i_next_free_inlead++;
+ 
+ 	// Again to replace the division op in the limit when looping to generate bonus resources b/c the original div is a left shift
+ 	ASSERT (i_next_free_inlead + 1 < inleads_capacity);
+-	tcc__define_symbol (tcc, "ADDR_RESOURCE_GEN_TILE_COUNT_DIV_REPL", temp_format ("((void *)0x%x)", (int)&inleads[i_next_free_inlead]));
++	byte * addr_resource_gen_div_repl = (byte *)&inleads[i_next_free_inlead];
++	tcc__define_symbol (tcc, "ADDR_RESOURCE_GEN_TILE_COUNT_DIV_REPL", temp_format ("((void *)0x%x)", (int)addr_resource_gen_div_repl));
+ 	i_next_free_inlead++;
+ 
+ 	// Adapter for the city-center food calculation's stack locals and ECX result.
+ 	ASSERT (i_next_free_inlead < inleads_capacity);
+-	tcc__define_symbol (tcc, "ADDR_CITY_CENTER_FOOD_AIRLOCK", temp_format ("((void *)0x%x)", (int)&inleads[i_next_free_inlead]));
++	byte * addr_city_center_food_airlock = (byte *)&inleads[i_next_free_inlead];
++	tcc__define_symbol (tcc, "ADDR_CITY_CENTER_FOOD_AIRLOCK", temp_format ("((void *)0x%x)", (int)addr_city_center_food_airlock));
+ 	i_next_free_inlead++;
+ 
+ 	tcc__define_symbol (tcc, "INLEAD_SIZE", temp_format ("%u", sizeof (struct inlead)));
+ 
++#ifdef C3X_HEADLESS_INSTALL
++	tcc__define_symbol (tcc, "C3X_WASM_STATIC", "1");
++#endif
++
+ 	// Compile C code to inject
+ 	{
+ 		char * source = ep_file_to_string (mod_full_dir, "source\\injected_code.c");
+@@ -1256,6 +1411,201 @@ ENTRY_POINT ()
+ 	// Give up write permission on inleads
+ 	set_prog_mem_protection (inleads, inleads_size, MAA_READ_EXECUTE);
+ 
++#if defined(C3X_INSTALL) && defined(C3X_HEADLESS_INSTALL)
++	REQUIRE (bin_id == BIN_ID_STEAM, "C3X_HEADLESS_INSTALL currently expects the Steam Civ3Conquests.exe");
++
++	/* Pre-apply always-on .text patches statically */
++	{
++		void * addr_improv = (void *)find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects, "ADDR_INTERCEPT_AI_IMPROV_VALUE");
++		void * addr_unit   = (void *)find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects, "ADDR_INTERCEPT_AI_UNIT_VALUE");
++		for (int k = 0; k < 2; k++) {
++			byte * dst = get_exe_ptr (k == 0 ? addr_improv : addr_unit);
++			byte * air = (k == 0) ? addr_improv_consideration_airlock : addr_unit_consideration_airlock;
++			dst[0] = 0xE9;
++			int_to_bytes (dst + 1, (int)air - ((int)(k == 0 ? addr_improv : addr_unit) + 5));
++			dst[5] = 0x90;
++		}
++
++		void * fn_sliders = find_patch_function (tcc, "adjust_sliders_preproduction", 0);
++		int addr_sliders = find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects, "ADDR_AI_PREPRODUCTION_SLIDER_ADJUSTMENT");
++		{
++			byte buf[9];
++			memset (buf, 0x90, sizeof buf);
++			buf[0] = 0x8B; buf[1] = 0xCE;
++			buf[2] = 0xE8;
++			int_to_bytes (&buf[3], (int)fn_sliders - (addr_sliders + 7));
++			write_prog_memory ((void *)addr_sliders, buf, sizeof buf);
++		}
++
++		int addr_pg1 = find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects, "ADDR_PRINT_GOLD_AMOUNT_1");
++		int addr_pg2 = find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects, "ADDR_PRINT_GOLD_AMOUNT_2");
++		put_trampoline ((void *)addr_pg1, addr_capture_modified_gold_trade, 1);
++		put_trampoline ((void *)addr_pg2, addr_capture_modified_gold_trade, 1);
++		{
++			byte code[sizeof (struct inlead)] = {0};
++			byte * cursor = code;
++			byte repush[] = {0xFF, 0x74, 0x24, 0x0C};
++			for (int n = 0; n < 3; n++)
++				for (int k = 0; k < 4; k++)
++					*cursor++ = repush[k];
++			void * fn_gold = find_patch_function (tcc, "do_capture_modified_gold_trade", 0);
++			*cursor++ = 0xE8;
++			cursor = int_to_bytes (cursor, (int)fn_gold - ((int)addr_capture_modified_gold_trade + (cursor - code) + 4));
++			*cursor++ = 0xC3;
++			write_prog_memory (addr_capture_modified_gold_trade, code, sizeof code);
++		}
++
++		int addr_zero_cmp = find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects, "ADDR_RESOURCE_TILE_COUNT_ZERO_COMPARE");
++		byte nop1 = 0x90;
++		write_prog_memory ((void *)addr_zero_cmp, &nop1, 1);
++
++		int addr_cf_lclick = find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects, "ADDR_CITY_FORM_LEFT_CLICK_JUMP");
++		int addr_ctl_tile  = find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects, "ADDR_CONTROLS_TILE_JUMP");
++		byte jmp_short = 0xEB;
++		write_prog_memory ((void *)addr_cf_lclick, &jmp_short, 1);
++		write_prog_memory ((void *)addr_ctl_tile,  &jmp_short, 1);
++	}
++
++	/* Pre-populate the 5 dynamic airlock bodies in .c3xinl (leaving their .text call sites untouched) */
++	{
++		/* 1. City-center food airlock (Steam offsets: food=[esp+0x28], resource=[esp+0x24]) */
++		void * fn_food = find_patch_function (tcc, "calc_city_center_base_food", 0);
++		{
++			byte code[sizeof (struct inlead)] = {0};
++			byte * cursor = code;
++			byte args[] = { 0x50, 0x52, 0x8B, 0x4C, 0x24, 0x28, 0x8B, 0x54, 0x24, 0x24 };
++			memcpy (cursor, args, sizeof args);
++			cursor += sizeof args;
++			*cursor++ = 0xE8;
++			cursor = int_to_bytes (cursor, (int)fn_food - ((int)addr_city_center_food_airlock + (cursor - code) + 4));
++			*cursor++ = 0x89; *cursor++ = 0xC1;
++			*cursor++ = 0x5A; *cursor++ = 0x58;
++			*cursor++ = 0xC3;
++			write_prog_memory (addr_city_center_food_airlock, code, sizeof code);
++		}
++
++		/* 2 & 3. Land/Sea ZoC filter airlocks */
++		void * fn_zoc = find_patch_function (tcc, "filter_zoc_candidate", 0);
++		for (int domain = 0; domain < 2; domain++) {
++			int addr_skip = find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects,
++				domain == 0 ? "ADDR_SKIP_LAND_UNITS_FOR_SEA_ZOC" : "ADDR_SKIP_SEA_UNITS_FOR_LAND_ZOC");
++			byte * air = (domain == 0) ? addr_sea_zoc_filter_airlock : addr_land_zoc_filter_airlock;
++			byte * skip_bytes = get_exe_ptr ((void *)addr_skip);
++			int orig_target = addr_skip + 6 + int_from_bytes (skip_bytes + 2);
++			byte code[sizeof (struct inlead)] = {0};
++			byte * cursor = code;
++			*cursor++ = 0x60; *cursor++ = 0x54;
++			*cursor++ = 0xE8;
++			cursor = int_to_bytes (cursor, (int)fn_zoc - ((int)air + (cursor - code) + 4));
++			*cursor++ = 0x83; *cursor++ = 0xF8; *cursor++ = 0x01;
++			*cursor++ = 0x75; *cursor++ = 0x06;
++			*cursor++ = 0x61;
++			*cursor++ = 0xE9;
++			cursor = int_to_bytes (cursor, (addr_skip + 6) - ((int)air + (cursor - code) + 4));
++			*cursor++ = 0x61;
++			*cursor++ = 0xE9;
++			cursor = int_to_bytes (cursor, orig_target - ((int)air + (cursor - code) + 4));
++			write_prog_memory (air, code, sizeof code);
++		}
++
++		/* 4. Minimap city dot airlock */
++		void * fn_dot = find_patch_function (tcc, "patch_get_pixel_to_draw_city_dot", 0);
++		int addr_dot = find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects, "ADDR_GET_PIXEL_FOR_DRAW_CITY_DOT");
++		{
++			byte code[sizeof (struct inlead)] = {0};
++			byte * cursor = code;
++			*cursor++ = 0x55; *cursor++ = 0x53;
++			*cursor++ = 0xE8;
++			cursor = int_to_bytes (cursor, (int)fn_dot - ((int)addr_city_dot_repl + (cursor - code) + 4));
++			*cursor++ = 0xE9;
++			cursor = int_to_bytes (cursor, (addr_dot + 5) - ((int)addr_city_dot_repl + (cursor - code) + 4));
++			write_prog_memory (addr_city_dot_repl, code, sizeof code);
++		}
++
++		/* 5. Resource gen tile count div airlock (calls calc_resource_gen_limit) */
++		void * fn_resdiv = find_patch_function (tcc, "calc_resource_gen_limit", 0);
++		int addr_resdiv = find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects, "ADDR_RESOURCE_GEN_TILE_COUNT_DIV");
++		{
++			byte code[sizeof (struct inlead)] = {0};
++			byte * cursor = code;
++			*cursor++ = 0x50; *cursor++ = 0x52;
++			*cursor++ = 0x0F; *cursor++ = 0xB7; *cursor++ = 0x4E; *cursor++ = 0x40;
++			*cursor++ = 0xE8;
++			cursor = int_to_bytes (cursor, (int)fn_resdiv - ((int)addr_resource_gen_div_repl + (cursor - code) + 4));
++			*cursor++ = 0x89; *cursor++ = 0xC1;
++			*cursor++ = 0x5A; *cursor++ = 0x58;
++			*cursor++ = 0xE9;
++			cursor = int_to_bytes (cursor, (addr_resdiv + 7) - ((int)addr_resource_gen_div_repl + (cursor - code) + 4));
++			write_prog_memory (addr_resource_gen_div_repl, code, sizeof code);
++		}
++	}
++
++	/* Statically allocate 2048-city Trade_Net in .c3xtn BSS section and relocate Steam refs/strides */
++	int const lifted_city_limit = 2048;
++	int const lifted_city_limit_exp = 11;
++	int tn_size = 0x38 + 4 * lifted_city_limit * lifted_city_limit;
++	void * static_trade_net = alloc_bss_prog_memory (".c3xtn", tn_size);
++	int p_orig_tn = find_prog_obj_addr (civ_prog_objects, count_civ_prog_objects, "p_original_trade_net");
++	static_patch_trade_net_steam (mod_full_dir, p_orig_tn, (int)static_trade_net, lifted_city_limit, lifted_city_limit_exp);
++	write_prog_int (&injected_state->trade_net, (int)static_trade_net);
++	write_prog_int (&injected_state->city_limit, lifted_city_limit);
++
++	/* Dump c3x_lift_meta.json for drive32.py + c3x_lift_hooks.py */
++	{
++		char meta_path[MAX_PATH];
++		snprintf (meta_path, sizeof meta_path, "%s\\c3x_lift_meta.json", conquests_dir);
++		FILE * mf = fopen (meta_path, "wb");
++		REQUIRE (mf != NULL, "Failed to open c3x_lift_meta.json for writing");
++		fprintf (mf, "{\n");
++		fprintf (mf, "  \"image_base\": \"0x%08X\",\n", (unsigned)civ_exe.opt->ImageBase);
++		fprintf (mf, "  \"size_of_image\": \"0x%08X\",\n", (unsigned)civ_exe.opt->SizeOfImage);
++		fprintf (mf, "  \"injected_state\": \"0x%08X\",\n", (unsigned)(uintptr_t)injected_state);
++		fprintf (mf, "  \"static_trade_net\": \"0x%08X\",\n", (unsigned)(uintptr_t)static_trade_net);
++		fprintf (mf, "  \"static_trade_net_size\": %d,\n", tn_size);
++		fprintf (mf, "  \"sections\": [\n");
++		for (int n = 0; n < civ_exe.coff->NumberOfSections; n++) {
++			IMAGE_SECTION_HEADER * s = &civ_exe.sections[n];
++			char sname[9] = {0};
++			memcpy (sname, s->Name, 8);
++			fprintf (mf, "    {\"name\": \"%s\", \"va\": \"0x%08X\", \"vsize\": \"0x%08X\", \"raw_size\": \"0x%08X\", \"chars\": \"0x%08X\"}%s\n",
++			         sname, (unsigned)(civ_exe.opt->ImageBase + s->VirtualAddress),
++			         (unsigned)s->Misc.VirtualSize, (unsigned)s->SizeOfRawData,
++			         (unsigned)s->Characteristics, (n + 1 < civ_exe.coff->NumberOfSections) ? "," : "");
++		}
++		fprintf (mf, "  ],\n");
++		fprintf (mf, "  \"airlocks\": {\n");
++		fprintf (mf, "    \"improv_consideration\": \"0x%08X\",\n", (unsigned)(uintptr_t)addr_improv_consideration_airlock);
++		fprintf (mf, "    \"unit_consideration\": \"0x%08X\",\n", (unsigned)(uintptr_t)addr_unit_consideration_airlock);
++		fprintf (mf, "    \"set_resource_bit\": \"0x%08X\",\n", (unsigned)(uintptr_t)addr_set_resource_bit_airlock);
++		fprintf (mf, "    \"capture_modified_gold_trade\": \"0x%08X\",\n", (unsigned)(uintptr_t)addr_capture_modified_gold_trade);
++		fprintf (mf, "    \"sea_zoc_filter\": \"0x%08X\",\n", (unsigned)(uintptr_t)addr_sea_zoc_filter_airlock);
++		fprintf (mf, "    \"land_zoc_filter\": \"0x%08X\",\n", (unsigned)(uintptr_t)addr_land_zoc_filter_airlock);
++		fprintf (mf, "    \"city_dot_repl\": \"0x%08X\",\n", (unsigned)(uintptr_t)addr_city_dot_repl);
++		fprintf (mf, "    \"resource_gen_div_repl\": \"0x%08X\",\n", (unsigned)(uintptr_t)addr_resource_gen_div_repl);
++		fprintf (mf, "    \"city_center_food\": \"0x%08X\",\n", (unsigned)(uintptr_t)addr_city_center_food_airlock);
++		fprintf (mf, "    \"tile_at_city_or_null\": \"0x%08X\",\n", (unsigned)(uintptr_t)find_patch_function (tcc, "tile_at_city_or_null", 0));
++		fprintf (mf, "    \"calc_city_center_base_food\": \"0x%08X\",\n", (unsigned)(uintptr_t)find_patch_function (tcc, "calc_city_center_base_food", 0));
++		fprintf (mf, "    \"calc_resource_gen_limit\": \"0x%08X\",\n", (unsigned)(uintptr_t)find_patch_function (tcc, "calc_resource_gen_limit", 0));
++		fprintf (mf, "    \"filter_zoc_candidate\": \"0x%08X\",\n", (unsigned)(uintptr_t)find_patch_function (tcc, "filter_zoc_candidate", 0));
++		fprintf (mf, "    \"patch_get_pixel_to_draw_city_dot\": \"0x%08X\",\n", (unsigned)(uintptr_t)find_patch_function (tcc, "patch_get_pixel_to_draw_city_dot", 0));
++		fprintf (mf, "    \"intercept_set_resource_bit\": \"0x%08X\",\n", (unsigned)(uintptr_t)find_patch_function (tcc, "intercept_set_resource_bit", 0));
++		fprintf (mf, "    \"adjust_sliders_preproduction\": \"0x%08X\",\n", (unsigned)(uintptr_t)find_patch_function (tcc, "adjust_sliders_preproduction", 0));
++		fprintf (mf, "    \"do_capture_modified_gold_trade\": \"0x%08X\"\n", (unsigned)(uintptr_t)find_patch_function (tcc, "do_capture_modified_gold_trade", 0));
++		fprintf (mf, "  },\n");
++		fprintf (mf, "  \"inlead_range\": {\"va\": \"0x%08X\", \"end\": \"0x%08X\", \"stride\": %d, \"used\": %d},\n",
++		         (unsigned)(uintptr_t)inleads, (unsigned)(uintptr_t)&inleads[i_next_free_inlead], (int)sizeof (struct inlead), i_next_free_inlead);
++		fprintf (mf, "  \"c3xtxt_range\": {\"va\": \"0x%08X\", \"size\": \"0x%08X\"},\n",
++		         (unsigned)(uintptr_t)civ_inject_mem, (unsigned)inject_size);
++		fprintf (mf, "  \"symbols\": [\n");
++		struct json_sym_ctx sctx = { mf, 1 };
++		tcc__list_symbols (tcc, &sctx, dump_symbol_json);
++		fprintf (mf, "\n  ]\n}\n");
++		fclose (mf);
++		printf ("[c3x-ep] wrote %s (SizeOfImage=0x%08X, .c3xtxt=%d bytes, inleads=%d)\n",
++		        meta_path, (unsigned)civ_exe.opt->SizeOfImage, inject_size, i_next_free_inlead);
++	}
++#endif
++
+ 	// Give up write permission on rdata section
+ #ifdef C3X_RUN
+ 	set_prog_mem_protection (bin->addr_rdata, bin->size_rdata, MAA_READ);
+@@ -1288,7 +1638,11 @@ ENTRY_POINT ()
+ 	}
+ 
+ 	buffer_to_file (civ_exe_contents, civ_exe_buf_occupied_size, ".", standard_exe_filename);
++#ifdef C3X_HEADLESS_INSTALL
++	printf ("[c3x-ep] Mod installed successfully (%d bytes on disk)\n", civ_exe_buf_occupied_size);
++#else
+ 	MessageBox (NULL, format ("Mod installed successfully"), "Success", MB_ICONINFORMATION);
++#endif
+ 	free (civ_exe_contents);
+ #endif
+ 
+diff --git a/source/injected_code.c b/source/injected_code.c
+index 37a2c9e..a2f451d 100644
+--- a/source/injected_code.c
++++ b/source/injected_code.c
+@@ -18408,6 +18408,17 @@ calc_city_center_base_food (int normal_tile_food, int visible_resource_id)
+ 	return food;
+ }
+ 
++#ifdef C3X_WASM_STATIC
++int __fastcall
++calc_resource_gen_limit (int tile_count)
++{
++	int d = is->current_config.tiles_per_non_luxury_resource;
++	if (d < 1) d = 1;
++	if (d == 32) return tile_count >> 5;
++	return tile_count / d;
++}
++#endif
++
+ enum branch_kind { BK_CALL, BK_JUMP };
+ 
+ byte *
+@@ -18552,6 +18563,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 		if (cfg->city_center_food_yield == CCFY_STANDARD)
+ 			restore_code_area (ADDR_CITY_CENTER_FOOD_BASE_LOAD);
+ 		else {
++#ifndef C3X_WASM_STATIC
+ 			WITH_MEM_PROTECTION (ADDR_CITY_CENTER_FOOD_AIRLOCK, INLEAD_SIZE, PAGE_EXECUTE_READWRITE) {
+ 				// At the original instruction, food/resource locals are [esp+20]/[esp+10] in GOG and PCG,
+ 				// [esp+1c]/[esp+18] in Steam. The call and two saved registers add 12 to these offsets.
+@@ -18568,6 +18580,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 				*cursor++ = 0x5A; *cursor++ = 0x58; // pop edx; pop eax
+ 				*cursor++ = 0xC3; // ret
+ 			}
++#endif
+ 			save_code_area (ADDR_CITY_CENTER_FOOD_BASE_LOAD, 6, true);
+ 			emit_branch (BK_CALL, ADDR_CITY_CENTER_FOOD_BASE_LOAD, ADDR_CITY_CENTER_FOOD_AIRLOCK);
+ 		}
+@@ -18672,6 +18685,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 	// an "airlock", which is a bit of code that wraps the call to intercept_consideration. The contents of the airlocks are prepared by the
+ 	// patcher in init_consideration_airlocks.
+ 	// TODO: This instruction replacement could be done in the patcher too and that might be a better place for it. Think about this.
++#ifndef C3X_WASM_STATIC
+ 	for (int n = 0; n < 2; n++) {
+ 		void * addr_intercept = (n == 0) ? ADDR_INTERCEPT_AI_IMPROV_VALUE    : ADDR_INTERCEPT_AI_UNIT_VALUE;
+ 		void * addr_airlock   = (n == 0) ? ADDR_IMPROV_CONSIDERATION_AIRLOCK : ADDR_UNIT_CONSIDERATION_AIRLOCK;
+@@ -18689,6 +18703,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 				*cursor++ = 0x90; // nop
+ 		}
+ 	}
++#endif
+ 
+ 	// Overwrite instruction that sets bits in City.Body.Available_Resources with a jump to the airlock
+ 	WITH_MEM_PROTECTION (ADDR_INTERCEPT_SET_RESOURCE_BIT, 6, PAGE_EXECUTE_READWRITE) {
+@@ -18713,9 +18728,11 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 	// Similarly, enlarge the cmp instruction that jumps over the entire loop when the tile count is zero. Do this by simply removing the operand
+ 	// override prefix byte (0x66), overwriting it with a nop (0x90). This converts the instruction "cmp word ptr [bic_data.Map.TileCount], di"
+ 	// into "nop; cmp dword ptr [bic_data.Map.TileCount], edi"
++#ifndef C3X_WASM_STATIC
+ 	WITH_MEM_PROTECTION (ADDR_RESOURCE_TILE_COUNT_ZERO_COMPARE, 1, PAGE_EXECUTE_READWRITE) {
+ 		*(byte *)ADDR_RESOURCE_TILE_COUNT_ZERO_COMPARE = 0x90;
+ 	}
++#endif
+ 
+ 	byte * addr_turn_metalimits[] = {ADDR_TURN_METALIMIT_1, ADDR_TURN_METALIMIT_2, ADDR_TURN_METALIMIT_3, ADDR_TURN_METALIMIT_4,
+ 					 ADDR_TURN_METALIMIT_5, ADDR_TURN_METALIMIT_6, ADDR_TURN_METALIMIT_7};
+@@ -18728,6 +18745,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 
+ 	// Overwrite the human-ness test and call to Leader::ai_adjust_sliders that happens during the preproduction player update method. The new
+ 	// code calls adjust_sliders_preproduction for all players.
++#ifndef C3X_WASM_STATIC
+ 	WITH_MEM_PROTECTION (ADDR_AI_PREPRODUCTION_SLIDER_ADJUSTMENT, 9, PAGE_EXECUTE_READWRITE) {
+ 		byte * cursor = ADDR_AI_PREPRODUCTION_SLIDER_ADJUSTMENT;
+ 		*cursor++ = 0x8B; *cursor++ = 0xCE; // mov ecx, esi
+@@ -18761,6 +18779,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 		cursor = emit_branch (BK_CALL, cursor, do_capture_modified_gold_trade); // call do_capture_modified_gold_trade
+ 		*cursor++ = 0xC3; // ret
+ 	}
++#endif
+ 
+ 	// Edit branch in capture_city to never run code for barbs, this allows barbs to capture cities
+ 	WITH_MEM_PROTECTION (ADDR_CAPTURE_CITY_BARB_BRANCH, 2, PAGE_EXECUTE_READWRITE) {
+@@ -18791,7 +18810,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 			if ((cfg->special_zone_of_control_rules != 0) && ! is_code_area_saved (addr_skip)) {
+ 				byte * original_target = addr_skip + 6 + int_from_bytes (addr_skip + 2); // target addr of jump instr we're replacing
+ 				save_code_area (addr_skip, 6, true);
+-
++#ifndef C3X_WASM_STATIC
+ 				// Initialize airlock. The airlock preserves all registers and calls filter_zoc_candidate then either follows or skips the
+ 				// original jump depending on what it returns. If zero is returned, follows the jump, skipping a bunch of code and filtering
+ 				// out the unit as a candidate for ZoC.
+@@ -18807,7 +18826,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 					*cursor++ = 0x61; // popa
+ 					cursor = emit_branch (BK_JUMP, cursor, original_target);
+ 				}
+-
++#endif
+ 				// Write jump to airlock
+ 				emit_branch (BK_JUMP, addr_skip, addr_airlock);
+ 			} else if (cfg->special_zone_of_control_rules == 0)
+@@ -18834,6 +18853,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 	// city screen. This check is redundant and could be removed always, but only do so if work area is expanded.
+ 	set_nopification (cfg->city_work_radius > 2, ADDR_REDUNDANT_CHECK_ON_WORK_AREA_HOVER, 6);
+ 
++#ifndef C3X_WASM_STATIC
+ 	// Skip redundant check of clicked tile's neighbor index in City_Form::handle_left_click.
+ 	WITH_MEM_PROTECTION (ADDR_CITY_FORM_LEFT_CLICK_JUMP, 1, PAGE_EXECUTE_READWRITE) {
+ 		*ADDR_CITY_FORM_LEFT_CLICK_JUMP = 0xEB; // 0x7C (jl) -> 0xEB (jmp)
+@@ -18843,6 +18863,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 	WITH_MEM_PROTECTION (ADDR_CONTROLS_TILE_JUMP, 1, PAGE_EXECUTE_READWRITE) {
+ 		*ADDR_CONTROLS_TILE_JUMP = 0xEB; // 0x7C (jl) -> 0xEB (jmp)
+ 	}
++#endif
+ 
+ 	// When searching for a tile on which to spawn pollution, the game wraps its search around by using remainder after division. Here, we replace
+ 	// the dividend to match a potentially expanded city work area.
+@@ -18854,6 +18875,26 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 		int_to_bytes (ADDR_PATHFINDER_RECONSTRUCTION_MAX_LEN, cfg->patch_premature_truncation_of_found_paths ? 2560 : 256);
+ 	}
+ 
++#ifdef C3X_WASM_STATIC
++	int lifted_city_limit = 2048;
++	bool already_moved_trade_net = true;
++	if (! at_program_start) {
++		static bool tradable_cities_resized = false;
++		if (! is->trade_net->vtable)
++			is->trade_net->vtable = p_original_trade_net->vtable;
++		if (! tradable_cities_resized) {
++			civ_prog_free (p_diplo_form->tradable_cities);
++			int tradable_cities_size = lifted_city_limit * sizeof (TradableItem);
++			p_diplo_form->tradable_cities = new (tradable_cities_size);
++			for (int n = 0; n < lifted_city_limit; n++)
++				p_diplo_form->tradable_cities[n] = (TradableItem) {.label = (char *)-1, 0};
++			WITH_MEM_PROTECTION (ADDR_TRADABLE_CITIES_SIZE_TO_CLEAR, 4, PAGE_EXECUTE_READWRITE) {
++				int_to_bytes (ADDR_TRADABLE_CITIES_SIZE_TO_CLEAR, tradable_cities_size);
++			}
++			tradable_cities_resized = true;
++		}
++	}
++#else
+ 	int * trade_net_addrs;
+ 	bool already_moved_trade_net = is->trade_net != p_original_trade_net,
+ 	     want_moved_trade_net = cfg->city_limit > 512;
+@@ -18992,6 +19033,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 			free (to_free);
+ 		}
+ 	}
++#endif
+ 
+ 	// Set is->city_limit and patch two instructions that contain the limit
+ 	is->city_limit = clamp (0, already_moved_trade_net ? lifted_city_limit : 512, cfg->city_limit);
+@@ -19028,12 +19070,14 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 		} else
+ 			restore_code_area (ADDR_GET_PIXEL_FOR_DRAW_CITY_DOT);
+ 	}
++#ifndef C3X_WASM_STATIC
+ 	WITH_MEM_PROTECTION (ADDR_INLEAD_FOR_CITY_DOT_DRAW_PIXEL_REPL, INLEAD_SIZE, PAGE_EXECUTE_READWRITE) {
+ 		byte * code = ADDR_INLEAD_FOR_CITY_DOT_DRAW_PIXEL_REPL;
+ 		code[0] = 0x55; code[1] = 0x53; // write push ebp and push ebx, two overwritten instrs before the call
+ 		emit_branch (BK_CALL, &code[2], &patch_get_pixel_to_draw_city_dot); // call patch func
+ 		emit_branch (BK_JUMP, &code[7], ADDR_GET_PIXEL_FOR_DRAW_CITY_DOT + 5); // jump back to original code
+ 	}
++#endif
+ 
+ 	// Bypass adjacent resource of different type check
+ 	// replacing 0x7D (= jge) with 0xEB (= uncond. jump)
+@@ -19048,7 +19092,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 
+ 			// Jump to replacement division logic, kept in an inlead because it doesn't fit in 7 bytes
+ 			emit_branch (BK_JUMP, ADDR_RESOURCE_GEN_TILE_COUNT_DIV, ADDR_RESOURCE_GEN_TILE_COUNT_DIV_REPL);
+-
++#ifndef C3X_WASM_STATIC
+ 			// Fill in the replacement division logic. Instead of computing tile_count>>5, compute tile_count/cfg->tiles_per_non_luxury_resource.
+ 			WITH_MEM_PROTECTION (ADDR_RESOURCE_GEN_TILE_COUNT_DIV_REPL, INLEAD_SIZE, PAGE_EXECUTE_READWRITE) {
+ 				int d = not_below (1, cfg->tiles_per_non_luxury_resource);
+@@ -19097,6 +19141,7 @@ apply_machine_code_edits (struct c3x_config const * cfg, bool at_program_start)
+ 
+ 				cursor = emit_branch (BK_JUMP, cursor, ADDR_RESOURCE_GEN_TILE_COUNT_DIV + 7);
+ 			}
++#endif
+ 		}
+ 	}
+ 
+@@ -20656,8 +20701,10 @@ patch_init_floating_point ()
+ 	}
+ 
+ 	is->sb_next_up = NULL;
++#ifndef C3X_WASM_STATIC
+ 	is->trade_net = p_original_trade_net;
+ 	is->city_limit = 512;
++#endif
+ 	is->trade_net_addrs_load_state = IS_UNINITED;
+ 	is->trade_net_addrs = NULL;
+ 	is->tnx_cache = NULL;
+diff --git a/source/script_loader.c b/source/script_loader.c
+index 948be11..8b3defc 100644
+--- a/source/script_loader.c
++++ b/source/script_loader.c
+@@ -640,6 +640,9 @@ done:
+ void
+ load_scripts (void)
+ {
++#ifdef C3X_WASM_STATIC
++	return;
++#endif
+ 	char path[MAX_PATH];
+ 	snprintf (path, sizeof path, "%s\\tcc\\libtcc.dll", is->mod_rel_dir);
+ 	HMODULE library = LoadLibraryA (path);

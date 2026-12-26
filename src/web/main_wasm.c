@@ -30,10 +30,12 @@
 #ifndef HLE_FIXED_END
 #define HLE_FIXED_END 0x02800000u
 #endif
+#ifdef CIV3_WITH_C3X
 #define TRADENETX_HMODULE 0x027F0000u
 
 extern void civ3_tradenetx_register(void);
 extern uint32_t civ3_tradenetx_get_proc(const char *name);
+#endif
 
 #ifdef __EMSCRIPTEN__
 #include "hle_vfs.h"
@@ -61,8 +63,10 @@ volatile int g_menu_open;
 static volatile int g_vfs_ready;   /* 0 = waiting, 1 = ready, -1 = error */
 static int g_desktop_w = 1280, g_desktop_h = 800;
 static int g_skip_intro = 0;
+#ifdef CIV3_WITH_C3X
 static char *g_c3x_ini = NULL;
 static size_t g_c3x_ini_len = 0;
+#endif
 
 EMSCRIPTEN_KEEPALIVE void civ3_set_launch_opts(int w, int h, int skip_intro) {
     if (w >= 1024 && w <= 8192 && h >= 768 && h <= 8192) {
@@ -74,6 +78,7 @@ EMSCRIPTEN_KEEPALIVE void civ3_set_launch_opts(int w, int h, int skip_intro) {
 }
 
 EMSCRIPTEN_KEEPALIVE void civ3_set_c3x_config(const char *ini, size_t len) {
+#ifdef CIV3_WITH_C3X
     free(g_c3x_ini);
     g_c3x_ini = NULL;
     g_c3x_ini_len = 0;
@@ -86,6 +91,10 @@ EMSCRIPTEN_KEEPALIVE void civ3_set_c3x_config(const char *ini, size_t len) {
         }
     }
     fprintf(stderr, "[c3x] custom config staged: %zu bytes\n", g_c3x_ini_len);
+#else
+    (void)ini;
+    (void)len;
+#endif
 }
 
 EMSCRIPTEN_KEEPALIVE int civ3_init_vfs(const char *manifest, size_t mlen,
@@ -226,6 +235,7 @@ static int dll_of_base(uint32_t h) {
 
 static void c_LoadLibraryA(void) {
     const char *name = ASTR(0);
+#ifdef CIV3_WITH_C3X
     if (name) {
         const char *b = strrchr(name, '\\');
         b = b ? b + 1 : name;
@@ -236,6 +246,7 @@ static void c_LoadLibraryA(void) {
             RET(TRADENETX_HMODULE, 1);
         }
     }
+#endif
     int i = name ? lifted_dll(name) : -1;
     if (i < 0) { g_hle_LoadLibraryA(); return; }
     if (!g_dll[i].loaded) {
@@ -273,12 +284,14 @@ static uint32_t export_of(uint32_t base, uint32_t which) {
     return idx < nfun ? base + MEM32(funcs + 4 * idx) : 0;
 }
 static void c_GetProcAddress(void) {
+#ifdef CIV3_WITH_C3X
     if (A32(0) == TRADENETX_HMODULE) {
         const char *sym = A32(1) >= 0x10000u ? ASTR(1) : NULL;
         uint32_t va = sym ? civ3_tradenetx_get_proc(sym) : 0;
         if (!va) hle_set_last_error(127);               /* ERROR_PROC_NOT_FOUND */
         RET(va, 2);
     }
+#endif
     if (dll_of_base(A32(0)) < 0) { g_hle_GetProcAddress(); return; }
     uint32_t va = export_of(A32(0), A32(1));
     if (!va) hle_set_last_error(127);                   /* ERROR_PROC_NOT_FOUND */
@@ -732,7 +745,9 @@ int main(int argc, char **argv) {
     g_hle_GetProcAddress = hle_fn(win32hle_module, "GetProcAddress");
     g_hle_CreateWindowExA = hle_fn(win32hle_user32, "CreateWindowExA");
     win32hle_register(g_civ3_shims);   /* first: the game's own answers win */
+#ifdef CIV3_WITH_C3X
     civ3_tradenetx_register();
+#endif
     recomp_host_init();
     fprintf(stderr, "Civilization III: Conquests recomp host (WebAssembly)\n"
                     "  lifted functions in dispatch: %u\n", recomp_dispatch_count);
@@ -754,6 +769,7 @@ int main(int argc, char **argv) {
     }
 
     apply_launch_ini_opts(CIV3_HOST_CWD "/conquests.ini");
+#ifdef CIV3_WITH_C3X
     {
         /* Always write a non-empty custom.c3x_config.ini (avoid 0-byte UTF-8 convert issue). */
         const char *c3x_dir = CIV3_HOST_CWD "/C3X";
@@ -774,6 +790,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "[c3x] warning: could not write %s\n", c3x_cfg_path);
         }
     }
+#endif
     screen_mode(g_desktop_w, g_desktop_h);
     hle_screen_cursor_hook = hle_cursor_shown;
     if (hle_screen_open("Civilization III: Conquests", 0, g_headless) != 0) {

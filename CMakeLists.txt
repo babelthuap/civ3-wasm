@@ -15,6 +15,18 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 
+if(NOT PCRECOMP)
+  foreach(_pc_cand
+      "${CMAKE_SOURCE_DIR}/../pcrecomp-wasm"
+      "${CMAKE_SOURCE_DIR}/work/pcrecomp-wasm"
+      "${CMAKE_SOURCE_DIR}/../pcrecomp"
+      "${CMAKE_SOURCE_DIR}/../tools")
+    if(EXISTS "${_pc_cand}/runtime/win32hle")
+      set(PCRECOMP "${_pc_cand}" CACHE PATH "pcrecomp checkout" FORCE)
+      break()
+    endif()
+  endforeach()
+endif()
 set(PCRECOMP "${CMAKE_SOURCE_DIR}/../tools" CACHE PATH "pcrecomp checkout")
 file(GLOB GEN_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/recomp/gen/*.c")
 if(NOT GEN_SOURCES)
@@ -47,6 +59,19 @@ if(EMSCRIPTEN)
   list(FILTER WEB_COMMON_SOURCES EXCLUDE REGEX "(main_wasm|harness_main)\\.c$")
 
   set(GEN_OPT "-O3" CACHE STRING "optimisation for the generated C")
+  option(CIV3_ENABLE_C3X "Build with C3X R28 mod and native TradeNetX" ON)
+  if(NOT C3X_DIR)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/work/c3x")
+      set(_default_c3x_dir "${CMAKE_SOURCE_DIR}/work/c3x")
+    elseif(EXISTS "${CMAKE_SOURCE_DIR}/../c3x")
+      set(_default_c3x_dir "${CMAKE_SOURCE_DIR}/../c3x")
+    else()
+      set(_default_c3x_dir "${CMAKE_SOURCE_DIR}/work/c3x")
+    endif()
+    set(C3X_DIR "${_default_c3x_dir}" CACHE PATH "Patched C3X checkout")
+  else()
+    set(C3X_DIR "${C3X_DIR}" CACHE PATH "Patched C3X checkout")
+  endif()
   set(WASM_INCLUDES
       "${CMAKE_SOURCE_DIR}/src/web"
       "${CMAKE_SOURCE_DIR}/src/linux"
@@ -114,19 +139,26 @@ if(EMSCRIPTEN)
   set_target_properties(civ3_harness PROPERTIES JOB_POOL_LINK link)
 
   # Full Civ3 Conquests WebAssembly host.
-  add_executable(civ3_wasm
+  set(CIV3_WASM_SOURCES
       src/web/main_wasm.c
-      src/web/tradenetx_shim.cpp
       src/linux/dispatch.c
       ${WEB_COMMON_SOURCES}
       ${HLE_SOURCES}
       ${GEN_SOURCES}
       ${DLL_SOURCES})
-  target_include_directories(civ3_wasm PRIVATE ${WASM_INCLUDES} "${CMAKE_SOURCE_DIR}/../c3x/Trade Net X")
-  target_compile_definitions(civ3_wasm PRIVATE ${WASM_DEFINES})
+  set(CIV3_WASM_INCLUDES ${WASM_INCLUDES})
+  set(CIV3_WASM_DEFINES ${WASM_DEFINES})
+  if(CIV3_ENABLE_C3X)
+    list(APPEND CIV3_WASM_SOURCES src/web/tradenetx_shim.cpp)
+    list(APPEND CIV3_WASM_INCLUDES "${C3X_DIR}/Trade Net X")
+    list(APPEND CIV3_WASM_DEFINES CIV3_WITH_C3X=1)
+    set_source_files_properties(src/web/tradenetx_shim.cpp
+        PROPERTIES COMPILE_OPTIONS "-std=c++17;-O3;-w")
+  endif()
+  add_executable(civ3_wasm ${CIV3_WASM_SOURCES})
+  target_include_directories(civ3_wasm PRIVATE ${CIV3_WASM_INCLUDES})
+  target_compile_definitions(civ3_wasm PRIVATE ${CIV3_WASM_DEFINES})
   target_compile_options(civ3_wasm PRIVATE ${WASM_COMPILE_OPTIONS})
-  set_source_files_properties(src/web/tradenetx_shim.cpp
-      PROPERTIES COMPILE_OPTIONS "-std=c++17;-O3;-w")
   set_source_files_properties(${GEN_SOURCES} ${DLL_SOURCES}
       PROPERTIES COMPILE_OPTIONS "-w;${GEN_OPT}")
   target_link_options(civ3_wasm PRIVATE ${WASM_LINK_OPTIONS})
