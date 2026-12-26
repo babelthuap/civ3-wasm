@@ -1055,6 +1055,7 @@ def apply_hooks(gen_dir, meta_path=None):
 
 
 if __name__ == "__main__":
-    gen = sys.argv[1] if len(sys.argv) > 1 else r"C:\Games\civ3-recomp-wasm\civ3\src\recomp\gen"
-    meta = sys.argv[2] if len(sys.argv) > 2 else r"C:\Games\civ3-recomp-wasm\civ3\work\c3x_lift_meta.json"
+    _repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    gen = sys.argv[1] if len(sys.argv) > 1 else os.path.join(_repo_root, "src", "recomp", "gen")
+    meta = sys.argv[2] if len(sys.argv) > 2 else os.path.join(_repo_root, "work", "c3x_lift_meta.json")
     apply_hooks(gen, meta)

@@ -1,0 +1,933 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Civilization III: Conquests</title>
+  <style>
+    :root {
+      --bg: #0c0e11;
+      --surface: #151921;
+      --surface-alt: #1d232f;
+      --border: #2c3545;
+      --gold: #d4a64a;
+      --gold-dim: #9e7830;
+      --text: #e6e9ef;
+      --muted: #8f99a8;
+      --ok: #5bc27d;
+      --warn: #e6a23c;
+      --err: #e05d5d;
+      --toolbar-h: 36px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 13px;
+      user-select: none;
+    }
+
+    #app {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Compact top toolbar */
+    #toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: var(--toolbar-h);
+      padding: 0 10px;
+      background: linear-gradient(180deg, #1b2029 0%, #12161d 100%);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      z-index: 30;
+    }
+
+    body.in-fullscreen #toolbar {
+      display: none;
+    }
+
+    .tb-brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: var(--gold);
+      margin-right: 4px;
+      white-space: nowrap;
+    }
+
+    .tb-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+    }
+    .tb-dot.ok { background: var(--ok); }
+    .tb-dot.loading { background: var(--gold); }
+    .tb-dot.err { background: var(--err); }
+
+    .tb-status {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+
+    .tb-spacer { flex: 1; }
+
+    .tb-btn, .tb-select {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 3px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 12px;
+      cursor: pointer;
+      outline: none;
+      white-space: nowrap;
+    }
+    .tb-btn:hover, .tb-select:hover {
+      border-color: var(--gold-dim);
+      background: #252d3c;
+    }
+    .tb-btn.active {
+      border-color: var(--gold);
+      color: var(--gold);
+      background: #262116;
+    }
+    .tb-btn:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    .tb-label {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    /* Main stage area */
+    #game-stage {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      background: #000;
+      overflow: hidden;
+    }
+
+    #game-stage:fullscreen,
+    #game-stage:-webkit-full-screen {
+      width: 100vw;
+      height: 100vh;
+    }
+
+    #canvas {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      display: block;
+      outline: none;
+    }
+
+    #gl-canvas {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      display: block;
+      pointer-events: none;
+      outline: none;
+    }
+
+    #video-overlay {
+      position: absolute;
+      pointer-events: auto;
+      display: none;
+      z-index: 10;
+      background: #000;
+    }
+
+    /* Start Gate */
+    #start-gate {
+      position: absolute;
+      inset: 0;
+      z-index: 25;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(ellipse at center, rgba(35, 29, 18, 0.92) 0%, rgba(10, 12, 16, 0.98) 70%);
+    }
+
+    #start-gate.hidden { display: none; }
+
+    .gate-card {
+      width: min(460px, calc(100vw - 32px));
+      padding: 28px 32px;
+      background: rgba(18, 22, 29, 0.96);
+      border: 1px solid var(--gold-dim);
+      border-radius: 6px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7);
+      text-align: center;
+    }
+
+    .gate-eyebrow {
+      font-size: 11px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .gate-title {
+      margin: 0 0 4px;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--gold);
+    }
+
+    .gate-sub {
+      margin: 0 0 20px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .gate-opts {
+      margin: 0 0 18px;
+      padding: 12px 14px;
+      background: rgba(12, 15, 20, 0.72);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      text-align: left;
+    }
+    .gate-opt-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+      color: var(--text);
+    }
+    .gate-opt-row label {
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .gate-opt-row select {
+      flex: 1;
+      max-width: 230px;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 3px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 12px;
+      outline: none;
+      cursor: pointer;
+    }
+    .gate-opt-row select:hover,
+    .gate-opt-row select:focus {
+      border-color: var(--gold-dim);
+    }
+    .gate-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      color: var(--text);
+      font-size: 12.5px;
+    }
+    .gate-toggle input[type="checkbox"] {
+      width: 15px;
+      height: 15px;
+      accent-color: var(--gold);
+      cursor: pointer;
+    }
+
+    .gate-play {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 210px;
+      height: 40px;
+      padding: 0 24px;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: #141008;
+      background: linear-gradient(180deg, #e5be6a 0%, #c09138 100%);
+      border: 1px solid #f0d08a;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .gate-play:hover:not(:disabled) {
+      background: linear-gradient(180deg, #f0ce80 0%, #cda046 100%);
+    }
+    .gate-play:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    .gate-progress {
+      margin-top: 14px;
+      font-size: 12px;
+      color: var(--gold);
+      min-height: 18px;
+    }
+
+    .gate-checks {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: center;
+      gap: 18px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .chk-ok { color: var(--ok); }
+    .chk-err { color: var(--err); }
+
+    /* Single-tab lock blocking banner */
+    #lock-banner {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(8, 10, 14, 0.96);
+    }
+    #lock-banner.visible { display: flex; }
+    .lock-card {
+      max-width: 440px;
+      padding: 24px 28px;
+      border: 1px solid var(--err);
+      border-radius: 6px;
+      background: var(--surface);
+      text-align: center;
+    }
+    .lock-card h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+      color: var(--err);
+    }
+    .lock-card p {
+      margin: 0 0 16px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+
+    /* Drawers */
+    .drawer {
+      position: fixed;
+      top: var(--toolbar-h);
+      right: 0;
+      bottom: 0;
+      width: min(400px, 100vw);
+      background: rgba(17, 21, 28, 0.98);
+      border-left: 1px solid var(--border);
+      box-shadow: -8px 0 32px rgba(0, 0, 0, 0.55);
+      z-index: 50;
+      display: none;
+      flex-direction: column;
+    }
+    .drawer.open { display: flex; }
+    body.in-fullscreen .drawer { top: 0; }
+
+    .drawer-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .drawer-hdr h3 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--gold);
+      letter-spacing: 0.03em;
+    }
+    .drawer-actions {
+      display: flex;
+      gap: 6px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      background: #13171f;
+    }
+    .drawer-body {
+      flex: 1;
+      overflow: auto;
+      padding: 10px 12px;
+    }
+
+    /* Saves list */
+    .save-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 8px;
+      margin-bottom: 5px;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      background: var(--surface-alt);
+    }
+    .save-info {
+      flex: 1;
+      min-width: 0;
+    }
+    .save-path {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text);
+      word-break: break-all;
+    }
+    .save-meta {
+      font-size: 10px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .save-empty {
+      color: var(--muted);
+      font-size: 12px;
+      padding: 16px 4px;
+      text-align: center;
+    }
+
+    /* Diagnostics grid + log */
+    .diag-grid {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 5px 10px;
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      background: #0f131a;
+      margin-bottom: 10px;
+    }
+    .diag-k { color: var(--muted); }
+    .diag-v { color: var(--text); text-align: right; }
+
+    .diag-log-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    #diag-log {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      line-height: 1.4;
+      background: #090b0f;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 8px;
+      height: calc(100% - 210px);
+      min-height: 180px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: text;
+      color: #c9d1dc;
+    }
+    .log-err { color: #f08a8a; }
+
+    /* HTML Popup Menu (Module.hlePopupMenu) */
+    #popup-menu-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 70;
+      display: none;
+    }
+    #popup-menu-backdrop.open { display: block; }
+
+    .popup-menu {
+      position: fixed;
+      min-width: 190px;
+      padding: 4px 0;
+      background: #f2f2f2;
+      color: #181818;
+      border: 1px solid #969696;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+      font-family: var(--font);
+      font-size: 12.5px;
+      z-index: 71;
+    }
+    .popup-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px 5px 8px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .popup-item:hover,
+    .popup-item.active {
+      background: #0067c0;
+      color: #fff;
+    }
+    .popup-item.disabled {
+      color: #969696;
+      pointer-events: none;
+    }
+    .popup-check {
+      width: 14px;
+      text-align: center;
+      flex-shrink: 0;
+    }
+    .popup-label { flex: 1; }
+    .popup-hint {
+      margin-left: 16px;
+      opacity: 0.72;
+      font-size: 11px;
+    }
+    .popup-sep {
+      height: 1px;
+      margin: 4px 8px;
+      background: #c8c8c8;
+    }
+
+    /* C3X Config trigger & modal */
+    .c3x-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      margin-left: 8px;
+      border-radius: 10px;
+      font-size: 11px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--muted);
+    }
+    .c3x-badge.is-modified {
+      background: rgba(212, 166, 74, 0.22);
+      color: var(--gold);
+      border: 1px solid var(--gold-dim);
+    }
+    #c3x-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(6, 8, 12, 0.82);
+      backdrop-filter: blur(2px);
+    }
+    #c3x-modal.open { display: flex; }
+    .c3x-dialog {
+      width: min(1060px, calc(100vw - 32px));
+      height: min(760px, calc(100vh - 36px));
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      border: 1px solid var(--gold-dim);
+      border-radius: 6px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.75);
+      overflow: hidden;
+    }
+    .c3x-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      background: #10141b;
+      border-bottom: 1px solid var(--border);
+    }
+    .c3x-hdr h2 {
+      margin: 0;
+      font-size: 15px;
+      color: var(--gold);
+    }
+    .c3x-subtitle {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .c3x-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 16px;
+      background: #131822;
+      border-bottom: 1px solid var(--border);
+    }
+    .c3x-search {
+      flex: 1;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 3px;
+      border: 1px solid var(--border);
+      background: #0c0f15;
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 12.5px;
+      outline: none;
+    }
+    .c3x-search:focus { border-color: var(--gold-dim); }
+    .c3x-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+    }
+    .c3x-sidebar {
+      width: 225px;
+      flex-shrink: 0;
+      overflow-y: auto;
+      padding: 8px;
+      background: #10141b;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .c3x-sec-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid transparent;
+      border-radius: 3px;
+      background: transparent;
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 11.5px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .c3x-sec-btn:hover { background: var(--surface-alt); }
+    .c3x-sec-btn.active {
+      background: #262116;
+      border-color: var(--gold-dim);
+      color: var(--gold);
+    }
+    .c3x-sec-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .c3x-sec-count {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--muted);
+      padding: 1px 5px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      flex-shrink: 0;
+    }
+    .c3x-sec-count.has-mod {
+      color: var(--gold);
+      background: rgba(212, 166, 74, 0.2);
+    }
+    .c3x-sec-sep {
+      height: 1px;
+      margin: 6px 4px;
+      background: var(--border);
+    }
+    .c3x-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      user-select: text;
+    }
+    .c3x-opt {
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: #121720;
+    }
+    .c3x-opt.is-mod {
+      border-color: var(--gold-dim);
+      background: #191812;
+    }
+    .c3x-opt-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .c3x-opt-key-wrap {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+      min-width: 0;
+    }
+    .c3x-opt-key {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: #f0e3c0;
+      word-break: break-all;
+    }
+    .c3x-opt-sec {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.05);
+    }
+    .c3x-mod-badge {
+      font-size: 10px;
+      color: var(--gold);
+      padding: 1px 5px;
+      border-radius: 3px;
+      border: 1px solid var(--gold-dim);
+      background: rgba(212, 166, 74, 0.14);
+    }
+    .c3x-opt-ctrl {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .c3x-opt.is-wide .c3x-opt-ctrl {
+      margin-top: 8px;
+      width: 100%;
+    }
+    .c3x-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .c3x-toggle input { accent-color: var(--gold); width: 15px; height: 15px; cursor: pointer; }
+    .c3x-input {
+      border-radius: 3px;
+      border: 1px solid var(--border);
+      background: #0b0e14;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 4px 8px;
+      outline: none;
+    }
+    .c3x-input:focus { border-color: var(--gold-dim); }
+    .c3x-num { width: 110px; text-align: right; }
+    .c3x-text { width: 220px; }
+    .c3x-select { min-width: 170px; cursor: pointer; }
+    .c3x-textarea { width: 100%; resize: vertical; line-height: 1.35; }
+    .c3x-opt-desc {
+      margin-top: 6px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--muted);
+      white-space: pre-wrap;
+    }
+    .c3x-empty {
+      padding: 36px 16px;
+      text-align: center;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header id="toolbar">
+      <div class="tb-brand">
+        <span id="status-dot" class="tb-dot"></span>
+        <span>Civ III: Conquests</span>
+      </div>
+      <span id="status-text" class="tb-status">Ready</span>
+
+      <div class="tb-spacer"></div>
+
+      <label class="tb-label" for="scale-select">Scale</label>
+      <select id="scale-select" class="tb-select" title="Display scaling mode">
+        <option value="sharp" selected>Sharp</option>
+        <option value="smooth">Smooth</option>
+        <option value="crt">CRT</option>
+        <option value="nearest">Nearest</option>
+        <option value="integer">Integer</option>
+      </select>
+
+      <button id="btn-mute" class="tb-btn" type="button" title="Toggle audio mute">Mute</button>
+      <button id="btn-fullscreen" class="tb-btn" type="button" title="Toggle fullscreen (Alt+Enter)">Fullscreen</button>
+      <button id="btn-saves" class="tb-btn" type="button" title="Manage OPFS save files">Saves</button>
+      <button id="btn-diag" class="tb-btn" type="button" title="Toggle diagnostics &amp; logs">Diagnostics</button>
+    </header>
+
+    <main id="game-stage">
+      <canvas id="canvas" tabindex="0"></canvas>
+      <canvas id="gl-canvas"></canvas>
+      <div id="video-overlay"></div>
+
+      <section id="start-gate">
+        <div class="gate-card">
+          <div class="gate-eyebrow">WebAssembly Port</div>
+          <h1 class="gate-title">Civilization III</h1>
+          <p class="gate-sub">Conquests &middot; Local OPFS Streaming Runtime</p>
+          <div class="gate-opts">
+            <div class="gate-opt-row">
+              <label for="res-select">Resolution</label>
+              <select id="res-select">
+                <option value="1024x768">1024 &times; 768 (4:3 Classic)</option>
+                <option value="1152x864">1152 &times; 864 (4:3)</option>
+                <option value="1280x800" selected>1280 &times; 800 (16:10 Default)</option>
+                <option value="1280x960">1280 &times; 960 (4:3)</option>
+                <option value="1280x1024">1280 &times; 1024 (5:4)</option>
+                <option value="1366x768">1366 &times; 768 (16:9)</option>
+                <option value="1440x900">1440 &times; 900 (16:10)</option>
+                <option value="1600x900">1600 &times; 900 (16:9)</option>
+                <option value="1600x1200">1600 &times; 1200 (4:3)</option>
+                <option value="1920x1080">1920 &times; 1080 (16:9 Full HD)</option>
+                <option value="1920x1200">1920 &times; 1200 (16:10)</option>
+              </select>
+            </div>
+            <div class="gate-opt-row">
+              <label class="gate-toggle" for="chk-skip-intro">
+                <input type="checkbox" id="chk-skip-intro" />
+                <span>Skip intro movie</span>
+              </label>
+            </div>
+            <div class="gate-opt-row" id="gate-c3x-row">
+              <label>C3X Mod (R28)</label>
+              <div>
+                <button id="btn-c3x-config" class="tb-btn" type="button">C3X Config</button>
+                <span id="c3x-badge" class="c3x-badge">Default</span>
+              </div>
+            </div>
+          </div>
+          <button id="btn-play" class="gate-play" type="button">Play Civilization III</button>
+          <div id="gate-progress" class="gate-progress"></div>
+          <div class="gate-checks">
+            <span>Secure: <strong id="chk-secure">?</strong></span>
+            <span>Isolated: <strong id="chk-isolated">?</strong></span>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Single-tab lock blocking banner -->
+  <div id="lock-banner" role="alertdialog" aria-modal="true">
+    <div class="lock-card">
+      <h2>Already Open</h2>
+      <p id="lock-message">Civilization III is already open in another tab. Close the other tab and reload.</p>
+      <button class="tb-btn" type="button" onclick="location.reload()">Reload</button>
+    </div>
+  </div>
+
+  <!-- Saves Drawer -->
+  <aside id="saves-drawer" class="drawer" aria-label="Saves">
+    <div class="drawer-hdr">
+      <h3>Saves (/civ3/save/)</h3>
+      <button id="btn-saves-close" class="tb-btn" type="button">Close</button>
+    </div>
+    <div class="drawer-actions">
+      <button id="btn-save-refresh" class="tb-btn" type="button">Refresh</button>
+      <button id="btn-save-import" class="tb-btn" type="button">Import&hellip;</button>
+      <input id="save-file-input" type="file" accept=".SAV,.sav,.ini,.INI,.biq,.BIQ,.tmp" hidden />
+    </div>
+    <div id="saves-list" class="drawer-body">
+      <div class="save-empty">Start the game to access OPFS saves.</div>
+    </div>
+  </aside>
+
+  <!-- Diagnostics Drawer -->
+  <aside id="diag-drawer" class="drawer" aria-label="Diagnostics">
+    <div class="drawer-hdr">
+      <h3>Diagnostics</h3>
+      <button id="btn-diag-close" class="tb-btn" type="button">Close</button>
+    </div>
+    <div class="drawer-body">
+      <div class="diag-grid">
+        <span class="diag-k">isSecureContext</span><span class="diag-v" id="d-secure">-</span>
+        <span class="diag-k">crossOriginIsolated</span><span class="diag-v" id="d-isolated">-</span>
+        <span class="diag-k">Wasm linear memory</span><span class="diag-v" id="d-wasm-mem">-</span>
+        <span class="diag-k">JS heap</span><span class="diag-v" id="d-js-heap">-</span>
+        <span class="diag-k">OPFS cache hits / misses</span><span class="diag-v" id="d-cache">-</span>
+        <span class="diag-k">core.pack fetched</span><span class="diag-v" id="d-core-bytes">-</span>
+        <span class="diag-k">scenarios.pack fetched</span><span class="diag-v" id="d-scen-bytes">-</span>
+        <span class="diag-k">WebGL frames / draws</span><span class="diag-v" id="d-webgl">-</span>
+        <span class="diag-k">Resolution / DPR</span><span class="diag-v" id="d-res">-</span>
+        <span class="diag-k">Music (HTML5 &lt;audio&gt;)</span><span class="diag-v" id="d-music">-</span>
+      </div>
+      <div class="diag-log-hdr">
+        <span>stdout / stderr (last 100 lines)</span>
+        <span>
+          <button id="btn-log-clear" class="tb-btn" type="button">Clear</button>
+        </span>
+      </div>
+      <div id="diag-log"></div>
+    </div>
+  </aside>
+
+  <!-- C3X Config Modal -->
+  <div id="c3x-modal" role="dialog" aria-modal="true" aria-label="C3X Configuration">
+    <div class="c3x-dialog">
+      <div class="c3x-hdr">
+        <div>
+          <h2>C3X Configuration (default.c3x_config.ini)</h2>
+          <div id="c3x-subtitle" class="c3x-subtitle">Loading schema&hellip;</div>
+        </div>
+        <button id="c3x-close" class="tb-btn" type="button">Close</button>
+      </div>
+      <div class="c3x-toolbar">
+        <input id="c3x-search" class="c3x-search" type="search" placeholder="Search options by name or description&hellip;" />
+        <button id="c3x-import" class="tb-btn" type="button">Import INI</button>
+        <button id="c3x-export" class="tb-btn" type="button">Export INI</button>
+        <button id="c3x-reset-all" class="tb-btn" type="button">Reset All</button>
+        <input id="c3x-file-input" type="file" accept=".ini,.INI,.txt" hidden />
+      </div>
+      <div class="c3x-body">
+        <nav id="c3x-sidebar" class="c3x-sidebar"></nav>
+        <div id="c3x-list" class="c3x-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- HTML Popup Menu container -->
+  <div id="popup-menu-backdrop"></div>
+
+  <script src="media_bridge.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
