@@ -75,3 +75,16 @@ src/recomp/gen_jgl/
 src/recomp/gen_sound/
 build-linux
 build-*/
+
+# WebAssembly build, packed assets, runtime bundle, SDK, and saves
+emsdk/
+web-assets/
+dist/
+setup-wasm.log
+*.SAV
+*.sav
+*.pack
+*.webm
+*.mp3
+*.wasm
+

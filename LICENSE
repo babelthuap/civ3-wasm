@@ -23,20 +23,25 @@ SOFTWARE.
 ---
 
 This licence covers what is actually ours in this repository: the setup
-script, the tools, the analysis summaries and the documentation. It does NOT
-cover The Movies itself.
+scripts, the web shell, the tools, the patches, the analysis summaries and the
+documentation. It does NOT cover Civilization III itself or third-party mods.
 
-The Movies and The Movies: Stunts & Effects are (c) 2005-2006 Lionhead
-Studios / Activision, and are not ours to license. Their executables, data,
-movies, music and art are not in this repository and are excluded by
-.gitignore.
+Sid Meier's Civilization III and Civilization III: Conquests are
+(c) 2001-2003 Firaxis Games / Infogrames (now Take-Two Interactive), and are
+not ours to license. Their executables, DLLs, data, movies, music and art are
+not in this repository and are excluded by .gitignore.
+
+C3X (https://github.com/maxpetul/C3X) is NOT redistributed in this repository;
+only our minimal compatibility patch (patches/c3x-r28-wasm.patch) is included,
+and the setup script fetches C3X directly from upstream at build time.
 
 Two consequences worth being explicit about:
 
-  * You need your own copy of the game to use any of this. Setup.cmd copies
-    your install into game/; the pipeline reads it from there.
+  * You need your own copy of Civilization III Complete (Steam) to use any of
+    this. The setup scripts read your install strictly read-only.
 
-  * Unpacked and lifted code is a derivative work of the binary it came from.
-    Anything this pipeline emits into work/ or src/recomp/gen/ carries whatever
-    licence the original carries, not this one. The MIT grant above stops at
-    our own work.
+  * Unpacked, patched and lifted code — as well as compiled WebAssembly
+    binaries built from it — are derivative works of the original binary.
+    Anything this pipeline emits into work/, src/recomp/gen*/, build-wasm/,
+    web-assets/ or dist/ carries whatever licence the original carries, not
+    this one. The MIT grant above stops at our own work.
