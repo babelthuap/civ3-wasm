@@ -20,14 +20,39 @@ def _replace_once(text, old, new, name):
     if marker in text:
         return text
     cnt = text.count(old)
-    if cnt < 1:
-        raise RuntimeError(
-            f"[c3x_hooks] expected >= 1 match for {name}, found 0\n"
-            f"  needle: {old[:180]!r}"
+    if cnt >= 1:
+        if cnt > 1:
+            print(f"  [c3x_hooks] {name}: patched {cnt} lifted copies")
+        return text.replace(old, new)
+
+    # Fallback for conditional branches that became alias labels (L_XXXXXXXX:),
+    # where lift32 emits `recomp_cond_cf(_flag_k, _flag_a, _flag_b, CC_*, _cf)`
+    # instead of folding `TEST_*(_flag_a, _flag_b)` / `CMP_*(_flag_a, _flag_b)`.
+    m_old = re.fullmatch(
+        r"(    if \()((?:TEST|CMP)_[A-Z]+\(_flag_a, _flag_b\))(\) goto (L_[0-9A-Fa-f]{8}); /\* (0x[0-9A-Fa-f]{8}: [^*]+) \*/)",
+        old,
+    )
+    if m_old:
+        old_cond = m_old.group(2)
+        target_lbl = m_old.group(4)
+        addr_comment = m_old.group(5)
+        pat_alt = re.compile(
+            r"    if \((recomp_cond_cf\(_flag_k, _flag_a, _flag_b, CC_[A-Z]+, _cf\))\) goto "
+            + re.escape(target_lbl)
+            + r"; /\* "
+            + re.escape(addr_comment)
+            + r" \*/"
         )
-    if cnt > 1:
-        print(f"  [c3x_hooks] {name}: patched {cnt} lifted copies")
-    return text.replace(old, new)
+        matches = list(pat_alt.finditer(text))
+        if matches:
+            if len(matches) > 1:
+                print(f"  [c3x_hooks] {name}: patched {len(matches)} lifted copies (recomp_cond_cf)")
+            return pat_alt.sub(lambda mm: new.replace(old_cond, mm.group(1)), text)
+
+    raise RuntimeError(
+        f"[c3x_hooks] expected >= 1 match for {name}, found 0\n"
+        f"  needle: {old[:180]!r}"
+    )
 
 
 def _replace_regex_once(text, pattern, repl, name, flags=0):
@@ -1036,21 +1061,57 @@ def apply_hooks(gen_dir, meta_path=None):
         else:
             fixed_sites.append((name, fn, tf))
 
-    cache = {}
-    applied = 0
-    for name, fn, tf in fixed_sites:
+    # Load all generated chunk files so hooks survive chunk-index shifts
+    # across different disasm32/vtable_scan runs.
+    all_files = sorted(
+        f for f in os.listdir(gen_dir)
+        if f.startswith("recomp_") and f.endswith(".c") and f not in ("recomp_dispatch.c", "recomp_part.c")
+    )
+    texts = {}
+    for fn in all_files:
         fp = os.path.join(gen_dir, fn)
-        if fp not in cache:
-            with open(fp, "r", encoding="utf-8", errors="replace") as f:
-                cache[fp] = f.read()
-        cache[fp] = tf(cache[fp])
+        with open(fp, "r", encoding="utf-8", errors="replace") as f:
+            texts[fn] = f.read()
+
+    dirty = set()
+    applied = 0
+    for name, hinted_fn, tf in fixed_sites:
+        marker = f"/* c3x:{name} */"
+        if any(marker in texts[fn] for fn in all_files):
+            applied += 1
+            continue
+
+        order = ([hinted_fn] if hinted_fn in texts else []) + [fn for fn in all_files if fn != hinted_fn]
+        matched_fns = []
+        last_err = None
+        for fn in order:
+            try:
+                updated = tf(texts[fn])
+            except RuntimeError as e:
+                last_err = e
+                continue
+            if updated != texts[fn]:
+                texts[fn] = updated
+                dirty.add(fn)
+                matched_fns.append(fn)
+                # Once found in the hinted chunk (or any single chunk), check if
+                # it could be duplicated across a chunk boundary only by scanning
+                # when hinted_fn didn't match; break immediately on hinted match.
+                if fn == hinted_fn:
+                    break
+
+        if not matched_fns:
+            raise last_err or RuntimeError(f"[c3x_hooks] site {name} matched 0 files in {gen_dir}")
+        if hinted_fn not in matched_fns:
+            print(f"  [c3x_hooks] {name}: resolved in {', '.join(matched_fns)} (hinted {hinted_fn})")
         applied += 1
 
-    for fp, content in cache.items():
+    for fn in sorted(dirty):
+        fp = os.path.join(gen_dir, fn)
         with open(fp, "w", encoding="utf-8", newline="\n") as f:
-            f.write(content)
+            f.write(texts[fn])
 
-    print(f"[c3x_hooks] patched {applied}/{len(fixed_sites)} dynamic config sites across {len(cache)} files")
+    print(f"[c3x_hooks] patched {applied}/{len(fixed_sites)} dynamic config sites across {len(dirty)} files")
     return applied
 
 
