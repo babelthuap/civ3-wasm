@@ -375,11 +375,11 @@ if ($EnableC3X) {
     try {
       $env:Path = (Join-Path $StageC3x 'tcc') + ';' + $env:Path
       Set-Location $StageC3x
-      $rc1 = Exec @('tcc\tcc.exe', '-m32', '-Wl,-nostdlib', '-g', '-lmsvcrt', '-luser32', '-lkernel32', '-DC3X_INSTALL', '-DC3X_HEADLESS_INSTALL', 'source\ep.c', '-o', 'temp_c3x_install.exe')
+      $rc1 = Exec @('tcc\tcc.exe', '-m32', '-Wl,-nostdlib', '-g', '-lmsvcrt', '-luser32', '-lkernel32', '-DC3X_INSTALL', '-DC3X_HEADLESS_INSTALL', 'source\ep.c', '-o', 'temp_c3x.exe')
       if ($rc1 -ne 0) { Fail "Compiling C3X ep.c failed (exit code $rc1)." }
-      $rc2 = Exec @('.\temp_c3x_install.exe')
+      $rc2 = Exec @('.\temp_c3x.exe')
       if ($rc2 -ne 0) { Fail "Running C3X static patcher failed (exit code $rc2)." }
-      if (Test-Path 'temp_c3x_install.exe') { Remove-Item -Force 'temp_c3x_install.exe' }
+      if (Test-Path 'temp_c3x.exe') { Remove-Item -Force 'temp_c3x.exe' }
     } finally {
       Set-Location $oldCwd
       $env:Path = $oldPath

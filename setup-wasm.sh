@@ -233,10 +233,10 @@ if [ "$ENABLE_C3X" -eq 1 ]; then
     (
       cd "$C3X_STAGE/Conquests/C3X"
       WINEPATH="$(winepath -w "$C3X_STAGE/Conquests/C3X/tcc" 2>/dev/null || echo '')" \
-        wine tcc/tcc.exe -m32 -Wl,-nostdlib -g -lmsvcrt -luser32 -lkernel32 -DC3X_INSTALL -DC3X_HEADLESS_INSTALL source/ep.c -o temp_c3x_install.exe >> "$LOG" 2>&1
+        wine tcc/tcc.exe -m32 -Wl,-nostdlib -g -lmsvcrt -luser32 -lkernel32 -DC3X_INSTALL -DC3X_HEADLESS_INSTALL source/ep.c -o temp_c3x.exe >> "$LOG" 2>&1
       WINEPATH="$(winepath -w "$C3X_STAGE/Conquests/C3X/tcc" 2>/dev/null || echo '')" \
-        wine ./temp_c3x_install.exe >> "$LOG" 2>&1
-      rm -f temp_c3x_install.exe
+        wine ./temp_c3x.exe >> "$LOG" 2>&1
+      rm -f temp_c3x.exe
     ) || fail "C3X patching under Wine failed (see $LOG)"
     rm -f "$C3X_STAGE/Conquests/libtcc.dll"
     cp "$C3X_STAGE/Conquests/Civ3Conquests.exe" "$WORK_EXE"
