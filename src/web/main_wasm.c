@@ -454,7 +454,28 @@ static int ini_key_is(const char *line, const char *key) {
     return *p == '=';
 }
 
+static const char *ini_value_of(const char *line) {
+    const char *eq = strchr(line, '=');
+    if (!eq) return "";
+    eq++;
+    while (*eq == ' ' || *eq == '\t') eq++;
+    return eq;
+}
+
+static int ini_val_equals(const char *line, const char *expected) {
+    const char *v = ini_value_of(line);
+    size_t n = strlen(v);
+    while (n > 0 && (v[n - 1] == ' ' || v[n - 1] == '\t')) n--;
+    return strlen(expected) == n && strncasecmp(v, expected, n) == 0;
+}
+
 static void apply_launch_ini_opts(const char *path) {
+    /* Suede's "Chad Settings For Civ 3" (X1M4Piblfg0) Preferences bitmask with
+     * all 5 unit animations left ON (0x385AA80F | 0x4F0 = 0x385AACFF) and
+     * ScrollSpeed=2 (Fast). Audio sliders stay at Civ3 default 127 (100%). */
+    static const char k_vanilla_prefs[] = "00000001100110001010011111111110";
+    static const char k_suede_prefs[]   = "00111000010110101010110011111111";
+
     char *in = NULL;
     size_t in_len = 0;
     FILE *rf = fopen(path, "rb");
@@ -473,11 +494,56 @@ static void apply_launch_ini_opts(const char *path) {
         fclose(rf);
     }
 
-    size_t out_cap = in_len + 256;
+    /* Pass 1: inspect existing [Conquests] preference state so we only apply
+     * Suede's defaults once (or replace untouched vanilla defaults) and never
+     * clobber user-customized preferences. */
+    int saw_prefs_ver = 0, saw_prefs = 0, prefs_is_vanilla = 0;
+    int saw_scroll = 0, scroll_is_default = 0;
+    {
+        int in_conquests = 0;
+        char *p = in;
+        while (p && *p) {
+            char *eol = p;
+            while (*eol && *eol != '\n' && *eol != '\r') eol++;
+            size_t ll = (size_t)(eol - p);
+            char *next = eol;
+            if (*next == '\r') next++;
+            if (*next == '\n') next++;
+
+            char line[1024];
+            if (ll >= sizeof line) ll = sizeof line - 1;
+            memcpy(line, p, ll);
+            line[ll] = '\0';
+
+            const char *trim = line;
+            while (*trim == ' ' || *trim == '\t') trim++;
+            if (*trim == '[') {
+                const char *rb = strchr(trim, ']');
+                in_conquests = (rb && (size_t)(rb - (trim + 1)) == 9 &&
+                                strncasecmp(trim + 1, "Conquests", 9) == 0);
+            } else if (in_conquests) {
+                if (ini_key_is(line, "WasmPrefsVersion")) {
+                    saw_prefs_ver = 1;
+                } else if (ini_key_is(line, "Preferences")) {
+                    saw_prefs = 1;
+                    if (ini_val_equals(line, k_vanilla_prefs)) prefs_is_vanilla = 1;
+                } else if (ini_key_is(line, "ScrollSpeed")) {
+                    saw_scroll = 1;
+                    if (ini_val_equals(line, "1")) scroll_is_default = 1;
+                }
+            }
+            p = next;
+        }
+    }
+    int migrate_prefs = (!saw_prefs_ver && (!saw_prefs || prefs_is_vanilla));
+    int migrate_scroll = (migrate_prefs && (!saw_scroll || scroll_is_default));
+
+    size_t out_cap = in_len + 512;
     char *out = (char *)malloc(out_cap);
     if (!out) { free(in); return; }
     size_t out_len = 0;
     int in_conquests = 0, saw_conquests = 0, wrote_keys = 0;
+    int wrote_prefs = 0, wrote_scroll = 0, wrote_prefs_ver = 0;
 
     char *p = in;
     while (p && *p) {
@@ -496,10 +562,27 @@ static void apply_launch_ini_opts(const char *path) {
         const char *trim = line;
         while (*trim == ' ' || *trim == '\t') trim++;
         if (*trim == '[') {
-            if (in_conquests && !wrote_keys) {
-                out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
-                                            "KeepRes=1\r\nPlayIntro=%d\r\n", g_skip_intro ? 0 : 1);
-                wrote_keys = 1;
+            if (in_conquests) {
+                if (!wrote_keys && out_len + 64 < out_cap) {
+                    out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                                "KeepRes=1\r\nPlayIntro=%d\r\n", g_skip_intro ? 0 : 1);
+                    wrote_keys = 1;
+                }
+                if (!saw_prefs && !wrote_prefs && out_len + 64 < out_cap) {
+                    out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                                "Preferences=%s\r\n", k_suede_prefs);
+                    wrote_prefs = 1;
+                }
+                if (!saw_scroll && !wrote_scroll && out_len + 32 < out_cap) {
+                    out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                                "ScrollSpeed=2\r\n");
+                    wrote_scroll = 1;
+                }
+                if (!saw_prefs_ver && !wrote_prefs_ver && out_len + 32 < out_cap) {
+                    out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                                "WasmPrefsVersion=1\r\n");
+                    wrote_prefs_ver = 1;
+                }
             }
             const char *rb = strchr(trim, ']');
             if (rb && (size_t)(rb - (trim + 1)) == 9 && strncasecmp(trim + 1, "Conquests", 9) == 0) {
@@ -510,6 +593,24 @@ static void apply_launch_ini_opts(const char *path) {
             }
         } else if (in_conquests) {
             if (ini_key_is(line, "KeepRes") || ini_key_is(line, "Video Mode") || ini_key_is(line, "PlayIntro")) {
+                p = next;
+                continue;
+            }
+            if (migrate_prefs && ini_key_is(line, "Preferences") && ini_val_equals(line, k_vanilla_prefs)) {
+                if (out_len + 64 < out_cap) {
+                    out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                                "Preferences=%s\r\n", k_suede_prefs);
+                }
+                wrote_prefs = 1;
+                p = next;
+                continue;
+            }
+            if (migrate_scroll && ini_key_is(line, "ScrollSpeed") && ini_val_equals(line, "1")) {
+                if (out_len + 32 < out_cap) {
+                    out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                                "ScrollSpeed=2\r\n");
+                }
+                wrote_scroll = 1;
                 p = next;
                 continue;
             }
@@ -524,23 +625,41 @@ static void apply_launch_ini_opts(const char *path) {
         p = next;
     }
 
-    if (in_conquests && !wrote_keys && out_len + 64 < out_cap) {
-        out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
-                                    "KeepRes=1\r\nPlayIntro=%d\r\n", g_skip_intro ? 0 : 1);
-        wrote_keys = 1;
+    if (in_conquests) {
+        if (!wrote_keys && out_len + 64 < out_cap) {
+            out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                        "KeepRes=1\r\nPlayIntro=%d\r\n", g_skip_intro ? 0 : 1);
+            wrote_keys = 1;
+        }
+        if (!saw_prefs && !wrote_prefs && out_len + 64 < out_cap) {
+            out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                        "Preferences=%s\r\n", k_suede_prefs);
+            wrote_prefs = 1;
+        }
+        if (!saw_scroll && !wrote_scroll && out_len + 32 < out_cap) {
+            out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                        "ScrollSpeed=2\r\n");
+            wrote_scroll = 1;
+        }
+        if (!saw_prefs_ver && !wrote_prefs_ver && out_len + 32 < out_cap) {
+            out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
+                                        "WasmPrefsVersion=1\r\n");
+            wrote_prefs_ver = 1;
+        }
     }
-    if (!saw_conquests && out_len + 64 < out_cap) {
+    if (!saw_conquests && out_len + 192 < out_cap) {
         if (out_len > 0 && out[out_len - 1] != '\n') { out[out_len++] = '\r'; out[out_len++] = '\n'; }
         out_len += (size_t)snprintf(out + out_len, out_cap - out_len,
-                                    "[Conquests]\r\nKeepRes=1\r\nPlayIntro=%d\r\n", g_skip_intro ? 0 : 1);
+                                    "[Conquests]\r\nKeepRes=1\r\nPlayIntro=%d\r\nPreferences=%s\r\nScrollSpeed=2\r\nWasmPrefsVersion=1\r\n",
+                                    g_skip_intro ? 0 : 1, k_suede_prefs);
     }
 
     FILE *wf = fopen(path, "wb");
     if (wf) {
         fwrite(out, 1, out_len, wf);
         fclose(wf);
-        fprintf(stderr, "[launch] updated %s (KeepRes=1, PlayIntro=%d, no Video Mode)\n",
-                path, g_skip_intro ? 0 : 1);
+        fprintf(stderr, "[launch] updated %s (KeepRes=1, PlayIntro=%d, no Video Mode, suede_prefs=%d, scroll_fast=%d)\n",
+                path, g_skip_intro ? 0 : 1, wrote_prefs || !saw_conquests, wrote_scroll || !saw_conquests);
     } else {
         fprintf(stderr, "[launch] warning: could not write %s\n", path);
     }
