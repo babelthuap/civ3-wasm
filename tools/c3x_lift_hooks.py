@@ -49,6 +49,22 @@ def _replace_once(text, old, new, name):
                 print(f"  [c3x_hooks] {name}: patched {len(matches)} lifted copies (recomp_cond_cf)")
             return pat_alt.sub(lambda mm: new.replace(old_cond, mm.group(1)), text)
 
+    # Fallback for memory operands wrapped in RECOMP_INDEX(reg) by newer lift32.py
+    # (pcrecomp commit f1ff4a4+).
+    if "RECOMP_INDEX(" in text:
+        parts = re.split(r"(\b(?:eax|ebx|ecx|edx|esi|edi|ebp)\b)", old)
+        if len(parts) > 1:
+            pat_ri_str = "".join(
+                rf"(?:RECOMP_INDEX\({p}\)|{p})" if p in ("eax", "ebx", "ecx", "edx", "esi", "edi", "ebp") else re.escape(p)
+                for p in parts
+            )
+            pat_ri = re.compile(pat_ri_str)
+            matches_ri = list(pat_ri.finditer(text))
+            if matches_ri:
+                if len(matches_ri) > 1:
+                    print(f"  [c3x_hooks] {name}: patched {len(matches_ri)} lifted copies (RECOMP_INDEX)")
+                return pat_ri.sub(lambda _mm: new, text)
+
     raise RuntimeError(
         f"[c3x_hooks] expected >= 1 match for {name}, found 0\n"
         f"  needle: {old[:180]!r}"
