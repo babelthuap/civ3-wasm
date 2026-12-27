@@ -72,15 +72,138 @@ say "Civilization III: Conquests - WebAssembly Setup ($MODE mode)"
 # ---------------------------------------------------------------- 1. tools
 step 1 "Checking tools, Emscripten $EMSDK_VER, and pcrecomp-wasm"
 
-missing=()
-for cmd in git python3 cmake ninja node ffmpeg ffprobe; do
-  command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
-done
-if [ "$ENABLE_C3X" -eq 1 ]; then
-  command -v wine >/dev/null 2>&1 || missing+=("wine (required for --c3x)")
-fi
+ask_yn() {
+  local prompt="$1"
+  if [ "$YES" -eq 1 ]; then
+    say "$prompt y"
+    return 0
+  fi
+  local ans=""
+  read -r -p "$prompt (y/n) " ans
+  case "$ans" in
+    n|N|no|NO) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+add_missing() {
+  local item="$1"
+  local existing
+  for existing in "${missing[@]+"${missing[@]}"}"; do
+    [ "$existing" = "$item" ] && return 0
+  done
+  missing+=("$item")
+}
+
+check_missing_tools() {
+  missing=()
+  for cmd in git cmake ninja; do
+    command -v "$cmd" >/dev/null 2>&1 || add_missing "$cmd"
+  done
+  if ! command -v python3 >/dev/null 2>&1; then
+    add_missing "python3"
+  elif [ "$(python3 -c 'import sys; print(1 if sys.version_info >= (3,10) else 0)')" != "1" ]; then
+    add_missing "python3"
+  elif ! python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then
+    add_missing "python3-venv"
+  fi
+  if ! command -v node >/dev/null 2>&1; then
+    add_missing "node"
+  elif [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
+    add_missing "node"
+  fi
+  if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+    add_missing "ffmpeg"
+  fi
+  if [ "$ENABLE_C3X" -eq 1 ]; then
+    command -v wine >/dev/null 2>&1 || add_missing "wine"
+  fi
+}
+
+detect_pkg_mgr() {
+  if command -v brew >/dev/null 2>&1; then
+    echo "brew"
+  elif command -v apt-get >/dev/null 2>&1; then
+    echo "apt-get"
+  elif command -v dnf >/dev/null 2>&1; then
+    echo "dnf"
+  elif command -v pacman >/dev/null 2>&1; then
+    echo "pacman"
+  else
+    echo ""
+  fi
+}
+
+install_missing_tools() {
+  local pm="$1"
+  local pkgs=()
+  local casks=()
+  local sudo_cmd=()
+  if [ "$pm" != "brew" ] && [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+    sudo_cmd=(sudo)
+  fi
+
+  local tool
+  for tool in "${missing[@]}"; do
+    case "$pm:$tool" in
+      brew:python3)       pkgs+=("python@3.12") ;;
+      brew:python3-venv)  pkgs+=("python@3.12") ;;
+      brew:wine)          casks+=("wine-stable") ;;
+      brew:*)             pkgs+=("$tool") ;;
+      apt-get:ninja)      pkgs+=("ninja-build") ;;
+      apt-get:node)       pkgs+=("nodejs") ;;
+      apt-get:*)          pkgs+=("$tool") ;;
+      dnf:ninja)          pkgs+=("ninja-build") ;;
+      dnf:node)           pkgs+=("nodejs") ;;
+      dnf:python3-venv)   pkgs+=("python3") ;;
+      dnf:*)              pkgs+=("$tool") ;;
+      pacman:node)        pkgs+=("nodejs") ;;
+      pacman:python3)     pkgs+=("python") ;;
+      pacman:python3-venv) pkgs+=("python") ;;
+      pacman:*)           pkgs+=("$tool") ;;
+    esac
+  done
+
+  if [ "$pm" = "brew" ]; then
+    if [ "${#pkgs[@]}" -gt 0 ]; then
+      echo "> brew install ${pkgs[*]}" >> "$LOG"
+      brew install "${pkgs[@]}" || fail "brew install ${pkgs[*]} failed (see $LOG)"
+    fi
+    if [ "${#casks[@]}" -gt 0 ]; then
+      echo "> brew install --cask ${casks[*]}" >> "$LOG"
+      brew install --cask "${casks[@]}" || fail "brew install --cask ${casks[*]} failed (see $LOG)"
+    fi
+  elif [ "$pm" = "apt-get" ]; then
+    echo "> ${sudo_cmd[*]} apt-get update && ${sudo_cmd[*]} apt-get install -y ${pkgs[*]}" >> "$LOG"
+    "${sudo_cmd[@]}" apt-get update || fail "apt-get update failed"
+    "${sudo_cmd[@]}" apt-get install -y "${pkgs[@]}" || fail "apt-get install failed"
+  elif [ "$pm" = "dnf" ]; then
+    echo "> ${sudo_cmd[*]} dnf install -y ${pkgs[*]}" >> "$LOG"
+    "${sudo_cmd[@]}" dnf install -y "${pkgs[@]}" || fail "dnf install failed"
+  elif [ "$pm" = "pacman" ]; then
+    echo "> ${sudo_cmd[*]} pacman -Sy --needed ${pkgs[*]}" >> "$LOG"
+    "${sudo_cmd[@]}" pacman -Sy --needed "${pkgs[@]}" || fail "pacman install failed"
+  fi
+}
+
+check_missing_tools
 if [ "${#missing[@]}" -gt 0 ]; then
-  fail "Missing required tools: ${missing[*]}. Install them (apt/brew) and re-run ./setup-wasm.sh."
+  missing_csv="$(IFS=', '; echo "${missing[*]}")"
+  say "  Missing required tools: $missing_csv"
+  PM="$(detect_pkg_mgr)"
+  if [ -z "$PM" ]; then
+    fail "Missing required tools: $missing_csv. Install them with your package manager and re-run ./setup-wasm.sh."
+  fi
+  if ! ask_yn "  Install required tools $missing_csv using $PM?"; then
+    fail "Missing required tools: $missing_csv. Install them and re-run ./setup-wasm.sh."
+  fi
+  install_missing_tools "$PM"
+  hash -r
+  check_missing_tools
+  if [ "${#missing[@]}" -gt 0 ]; then
+    missing_csv="$(IFS=', '; echo "${missing[*]}")"
+    fail "Required tools are still missing or too old: $missing_csv. Open a new terminal or install them manually, then re-run ./setup-wasm.sh."
+  fi
 fi
 
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"

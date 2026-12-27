@@ -26,7 +26,9 @@ Built as a fork of [sp00nznet/civ3](https://github.com/sp00nznet/civ3), paired w
 
 > **Bring your own game:** This repository contains **no** Civilization III game files, **no** lifted C code, **no** compiled `.wasm` binaries, and **no** redistributed maxpetul/C3X files. You supply your own legally owned Steam copy of *Civilization III Complete* (App ID `3910`). Everything derived from the game is built locally on your machine and never uploaded.
 
-## Quick Start (One Command)
+## Quick Start
+
+You need a copy of *Sid Meier's Civilization III Complete* from Steam (App ID `3910`) installed or extracted on your machine. Setup tries to locate it in your Steam library automatically. If you have it installed in a custom location, specify that location via the `--game-dir` flag in the command below.
 
 ### Windows (includes C3X R28 by default)
 
@@ -76,7 +78,7 @@ Then open **http://127.0.0.1:8083** in a browser (**Chromium** recommended).
 
 `Setup-Wasm.cmd` / `setup-wasm.sh` is idempotent (reruns skip finished steps) and strictly **read-only** on your Steam folder:
 
-1. Checks required tools (on Windows, offers to install missing tools via `winget`), creates a local `.venv` with `pefile` and `capstone`, installs/activates **Emscripten 4.0.6** (`./emsdk`), pre-warms ThinLTO ports (`freetype`, `sdl2_ttf-mt`), and clones `babelthuap/pcrecomp-wasm` into `work/pcrecomp-wasm` (unless already present beside the repo or passed via `--pcrecomp`).
+1. Checks required tools and, if any are missing, prompts you to install them automatically (`winget` on Windows, `brew` on macOS, or `apt`/`dnf`/`pacman` on Linux). Then creates a local `.venv` with `pefile` and `capstone`, installs/activates **Emscripten 4.0.6** (`./emsdk`), pre-warms ThinLTO ports (`freetype`, `sdl2_ttf-mt`), and clones `babelthuap/pcrecomp-wasm` into `work/pcrecomp-wasm` (unless already present beside the repo or passed via `--pcrecomp`).
 2. Finds your Steam *Civilization III Complete* install automatically (or pass `--game-dir DIR`).
 3. If C3X is enabled, shallow-clones `maxpetul/C3X` at pinned commit `52aaac6da2129793cee2959cb187e8a8b326f0c4`, applies [`patches/c3x-r28-wasm.patch`](patches/c3x-r28-wasm.patch), and runs C3X's headless static patcher on a working copy of `Civ3Conquests.exe`.
 4. Rebases `jgl.dll` (`0x02200000`) and `sound.dll` (`0x02300000`), scans vtables, disassembles, and lifts the executable + both DLLs to C (`run_lift.py --all --drive32`).
@@ -101,7 +103,7 @@ Then open **http://127.0.0.1:8083** in a browser (**Chromium** recommended).
 
 - **Your Steam copy** of *Sid Meier's Civilization III Complete* (App ID `3910`). Retail disc executables are different builds and are not supported.
 - **Disk space:** ~6–8 GB free during build (~1.6 GB final `dist/` bundle).
-- **Build tools:** Python 3.10+, Git, CMake 3.20+, Ninja, Node.js 18+, FFmpeg + FFprobe (and `wine` only if using `--c3x` on Linux/macOS).
+- **Build tools:** Python 3.10+, Git, CMake 3.20+, Ninja, Node.js 18+, FFmpeg + FFprobe (and `wine` only if using `--c3x` on Linux/macOS). Both `Setup-Wasm.cmd` and `setup-wasm.sh` detect missing tools and offer to install them automatically (via `winget` on Windows, `brew` on macOS, or `apt`/`dnf`/`pacman` on Linux).
 - **Browser:** Chrome or Chromium **137+** (requires `SharedArrayBuffer` / COOP+COEP cross-origin isolation, Wasm tail-calls, Wasm exceptions, SIMD128, WebGL2, and OPFS). Always open via `http://127.0.0.1:8083` (not `file://` or a LAN IP).
 
 ## WebAssembly Features
@@ -125,5 +127,3 @@ Then open **http://127.0.0.1:8083** in a browser (**Chromium** recommended).
 - **Upstream static recompilation:** [sp00nznet/civ3](https://github.com/sp00nznet/civ3) and [sp00nznet/pcrecomp](https://github.com/sp00nznet/pcrecomp) (MIT).
 - **C3X mod:** [maxpetul/C3X](https://github.com/maxpetul/C3X) — **not redistributed here**; fetched from upstream at build time and patched locally via `patches/c3x-r28-wasm.patch`.
 - **This repository:** MIT for our own scripts, web shell, tools, patches, and documentation ([LICENSE](LICENSE)). *Civilization III* is © Firaxis Games / Take-Two Interactive; none of it is included here.
-  work/              executable copy, catalog, logs, recordings (gitignored)
-```

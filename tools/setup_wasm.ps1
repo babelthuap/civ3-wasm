@@ -87,7 +87,7 @@ function Fail($t) {
 }
 function Ask($q) {
   if ($Yes) { Say "$q yes"; return $true }
-  $a = Read-Host "$q [Y/n]"
+  $a = Read-Host "$q (y/n)"
   return -not ($a -match '^[nN]')
 }
 function Refresh-Path {
@@ -144,16 +144,72 @@ function Find-Python {
   return $null
 }
 
+$missingNames = New-Object System.Collections.Generic.List[string]
+$missingPkgs = New-Object System.Collections.Generic.List[object]
+$seenIds = @{}
+function Add-Missing([string]$name, [string]$wingetId, [string]$label) {
+  if (-not ($missingNames -contains $name)) { $missingNames.Add($name) }
+  if (-not $seenIds.ContainsKey($wingetId)) {
+    $seenIds[$wingetId] = $true
+    $missingPkgs.Add(@{ id = $wingetId; label = $label })
+  }
+}
+
 $pyBase = Find-Python
 if (-not $pyBase) {
-  Say "  Python 3.10+ is missing."
-  if (-not (Ask "  Install Python 3.12 via winget?")) { Fail "Python 3.10+ is required." }
-  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Fail "winget is missing. Install Python 3.10+ manually." }
-  Run "Installing Python 3.12" @('winget', 'install', '-e', '--id', 'Python.Python.3.12', '--scope', 'user', '--accept-package-agreements', '--accept-source-agreements')
-  Refresh-Path
-  $pyBase = Find-Python
-  if (-not $pyBase) { Fail "Python installed but not yet on PATH. Open a new terminal and re-run .\Setup-Wasm.cmd." }
+  Add-Missing 'python' 'Python.Python.3.12' 'Python 3.12'
 }
+
+$toolChecks = @(
+  @{ cmd = 'git';     name = 'git';    id = 'Git.Git';           label = 'Git for Windows' },
+  @{ cmd = 'cmake';   name = 'cmake';  id = 'Kitware.CMake';     label = 'CMake 3.20+' },
+  @{ cmd = 'ninja';   name = 'ninja';  id = 'Ninja-build.Ninja'; label = 'Ninja' },
+  @{ cmd = 'node';    name = 'node';   id = 'OpenJS.NodeJS.LTS'; label = 'Node.js LTS' },
+  @{ cmd = 'ffmpeg';  name = 'ffmpeg'; id = 'Gyan.FFmpeg';       label = 'FFmpeg' },
+  @{ cmd = 'ffprobe'; name = 'ffmpeg'; id = 'Gyan.FFmpeg';       label = 'FFmpeg' }
+)
+foreach ($t in $toolChecks) {
+  $found = Get-Command $t.cmd -ErrorAction SilentlyContinue
+  if (-not $found) {
+    Add-Missing $t.name $t.id $t.label
+    continue
+  }
+  if ($t.cmd -eq 'node') {
+    $nodeCheck = (& node -v).Trim()
+    if ($nodeCheck -match '^v(\d+)' -and [int]$Matches[1] -lt 18) {
+      Say "  Found Node.js $nodeCheck (18+ required)." 'Yellow'
+      Add-Missing 'node' 'OpenJS.NodeJS.LTS' 'Node.js LTS'
+    }
+  }
+}
+
+if ($missingNames.Count -gt 0) {
+  $nameList = $missingNames -join ', '
+  Say "  Missing required tools: $nameList" 'Yellow'
+  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    Fail "Missing required tools: $nameList. Install them manually (winget is not available) and re-run .\Setup-Wasm.cmd."
+  }
+  if (-not (Ask "  Install required tools $nameList via winget?")) {
+    Fail "Missing required tools: $nameList. Install them and re-run .\Setup-Wasm.cmd."
+  }
+  foreach ($pkg in $missingPkgs) {
+    Run "Installing $($pkg.label)" @('winget', 'install', '-e', '--id', $pkg.id, '--accept-package-agreements', '--accept-source-agreements')
+  }
+  Refresh-Path
+
+  $stillMissing = New-Object System.Collections.Generic.List[string]
+  $pyBase = Find-Python
+  if (-not $pyBase) { $stillMissing.Add('python') }
+  foreach ($c in @('git', 'cmake', 'ninja', 'node', 'ffmpeg', 'ffprobe')) {
+    if (-not (Get-Command $c -ErrorAction SilentlyContinue)) {
+      $stillMissing.Add($c)
+    }
+  }
+  if ($stillMissing.Count -gt 0) {
+    Fail "Installed tools are not all on PATH yet ($($stillMissing -join ', ')). Open a new terminal and re-run .\Setup-Wasm.cmd."
+  }
+}
+
 Say "  System Python: $($pyBase -join ' ')"
 
 # Repo-local venv for pefile & capstone
@@ -166,26 +222,6 @@ if ((Exec @($VenvPy, '-c', 'import pefile, capstone')) -ne 0) {
   Run "Installing pefile and capstone in .venv" @($VenvPy, '-m', 'pip', 'install', '--upgrade', 'pefile', 'capstone')
 }
 Say "  Venv Python: $VenvPy"
-
-$wingetPkgs = @(
-  @{ cmd = 'git';     id = 'Git.Git';          label = 'Git for Windows' },
-  @{ cmd = 'cmake';   id = 'Kitware.CMake';    label = 'CMake 3.20+' },
-  @{ cmd = 'ninja';   id = 'Ninja-build.Ninja'; label = 'Ninja' },
-  @{ cmd = 'node';    id = 'OpenJS.NodeJS.LTS'; label = 'Node.js LTS' },
-  @{ cmd = 'ffmpeg';  id = 'Gyan.FFmpeg';      label = 'FFmpeg' },
-  @{ cmd = 'ffprobe'; id = 'Gyan.FFmpeg';      label = 'FFprobe (FFmpeg)' }
-)
-foreach ($p in $wingetPkgs) {
-  if (Get-Command $p.cmd -ErrorAction SilentlyContinue) { continue }
-  Say "  $($p.cmd) is missing."
-  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Fail "Install $($p.label) and re-run .\Setup-Wasm.cmd." }
-  if (-not (Ask "  Install $($p.label) via winget?")) { Fail "$($p.label) is required." }
-  Run "Installing $($p.label)" @('winget', 'install', '-e', '--id', $p.id, '--accept-package-agreements', '--accept-source-agreements')
-  Refresh-Path
-  if (-not (Get-Command $p.cmd -ErrorAction SilentlyContinue)) {
-    Fail "$($p.label) installed but $($p.cmd) is not on PATH yet. Open a new terminal and re-run .\Setup-Wasm.cmd."
-  }
-}
 
 $nodeVerRaw = (& node -v).Trim()
 if ($nodeVerRaw -match '^v(\d+)' -and [int]$Matches[1] -lt 18) {
