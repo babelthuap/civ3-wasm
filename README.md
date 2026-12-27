@@ -1,6 +1,8 @@
 # Civilization III WebAssembly Port
 
-Run **Sid Meier's Civilization III: Conquests** directly in the browser via static recompilation to WebAssembly, with optional **[C3X](https://github.com/maxpetul/C3X)** integration (including a 297-option browser config UI). See the "Quick Start" section to it this for yourself!
+Run **Sid Meier's Civilization III: Conquests** directly in the browser via static recompilation to WebAssembly, with optional **[C3X](https://github.com/maxpetul/C3X)** integration (including a 297-option browser config UI).
+
+See the "Quick Start" section to try it for yourself!
 
 ## Why?
 
