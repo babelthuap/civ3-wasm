@@ -108,7 +108,7 @@ Then open **http://127.0.0.1:8083** in a browser (**Chromium** recommended).
 
 ## WebAssembly Features
 
-- **WebGL2 renderer** with dirty-rect uploads, configurable scaling modes, fullscreen support (including `Escape` capture), and a launch-time resolution selector (default `1280x800`).
+- **WebGL2 renderer** with dirty-rect uploads, configurable scaling modes (AMD FSR 1.0, xBRZ, Sharp, Smooth, CRT, Nearest, Integer), fullscreen support (including `Escape` capture), and a launch-time resolution selector (default `1280x800`).
 - **OPFS persistent storage** for saves, `conquests.ini`, and HTTP-Range block caching (plus in-browser Save Export / Import drawer).
 - **Lazy scenario loading:** `scenarios.pack` (~140 MiB) is only fetched when you open *Conquests!*.
 - **Out-of-heap media:** 54 `.mp3` music tracks streamed via HTML5 `<audio>` and all unique `.bik` movies transcoded to VP9+Opus WebM.

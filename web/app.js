@@ -213,6 +213,9 @@ try {
   if (savedScale && SCALING_MODES.includes(savedScale)) {
     els.scaleSelect.value = savedScale;
     if (renderer) renderer.setScalingMode(savedScale);
+  } else {
+    els.scaleSelect.value = 'fsr';
+    if (renderer) renderer.setScalingMode('fsr');
   }
 } catch (_e) {}
 
@@ -935,7 +938,7 @@ function renderDiagnostics() {
     const max = Math.round(Number(s.webgl.maxGapMs || 0));
     const dirty = Math.round(Number(s.webgl.dirtyPct ?? 100));
     els.dWebgl.textContent = `${s.webgl.backend} \u00b7 ${s.webgl.framesPresented} / ${s.webgl.drawsCompleted} \u00b7 ${fps} fps (${avg}/${max}ms) \u00b7 dirty ${dirty}%`;
-    els.dRes.textContent = `${s.webgl.width}x${s.webgl.height} (${s.webgl.bpp}bpp) @ ${s.webgl.dpr.toFixed(2)}x`;
+    els.dRes.textContent = `${s.webgl.width}x${s.webgl.height} (${s.webgl.bpp}bpp) @ ${s.webgl.dpr.toFixed(2)}x \u00b7 ${s.webgl.scalingMode}`;
   }
   if (els.dMusic) {
     const tracks = s.media && Array.isArray(s.media.music) ? s.media.music : [];

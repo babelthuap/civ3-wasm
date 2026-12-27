@@ -11,13 +11,17 @@
  *   2 = crt     (sharp-bilinear + subtle horizontal scanlines)
  *   3 = nearest (nearest-neighbor)
  *   4 = integer (whole-number integer scale + nearest-neighbor)
+ *   5 = fsr     (WebGL2 2-pass AMD FSR 1.0 EASU + RCAS; falls back to sharp on WebGL1)
+ *   6 = xbrz    (WebGL2 YUV-weighted 5x5 xBRZ edge-directed upscaler; falls back to sharp on WebGL1)
  *
  * Coalesces frame uploads and draws via requestAnimationFrame and copies each
  * incoming framebuffer into a reusable staging buffer so Wasm memory.grow or
  * burst presents never tear or read detached buffers.
  */
 
-export const SCALING_MODES = ['sharp', 'smooth', 'crt', 'nearest', 'integer'];
+export const SCALING_MODES = ['sharp', 'smooth', 'crt', 'nearest', 'integer', 'fsr', 'xbrz'];
+
+/* ---- WebGL1/2 standard shader (modes 0..4) ---- */
 
 const VERT_SRC = `
 attribute vec2 aPos;
@@ -68,6 +72,318 @@ void main() {
     }
 
     gl_FragColor = vec4(rgb, 1.0);
+}
+`;
+
+/* ---- WebGL2 GLSL ES 3.00 shaders: AMD FSR 1.0 (EASU + RCAS) and xBRZ ---- */
+
+const VERT_300 = `#version 300 es
+in vec2 aPos;
+in vec2 aUv;
+out vec2 vUv;
+void main() {
+    vUv = aUv;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`;
+
+// Pass 1: AMD FSR 1.0 EASU (12-tap edge-adaptive directional Lanczos2 with anti-ringing clamp)
+const FSR_EASU_FRAG_300 = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uTex;
+uniform vec2 uTexSize;
+uniform int uIsBGRX;
+
+vec3 fetchRGB(ivec2 p, ivec2 maxP) {
+    vec4 c = texelFetch(uTex, clamp(p, ivec2(0), maxP), 0);
+    return (uIsBGRX == 1) ? vec3(c.b, c.g, c.r) : c.rgb;
+}
+
+float luma(vec3 c) {
+    return c.b * 0.5 + c.r * 0.5 + c.g;
+}
+
+void easuSet(
+    inout vec2 dir,
+    inout float len,
+    float w,
+    float lA, float lB, float lC, float lD, float lE
+) {
+    float dc = lD - lC;
+    float cb = lC - lB;
+    float lenX = max(abs(dc), abs(cb));
+    float dirX = lD - lB;
+    dir.x += dirX * w;
+    lenX = clamp(lenX > 1e-5 ? abs(dirX) / lenX : 0.0, 0.0, 1.0);
+    lenX *= lenX;
+    len += lenX * w;
+
+    float ec = lE - lC;
+    float ca = lC - lA;
+    float lenY = max(abs(ec), abs(ca));
+    float dirY = lE - lA;
+    dir.y += dirY * w;
+    lenY = clamp(lenY > 1e-5 ? abs(dirY) / lenY : 0.0, 0.0, 1.0);
+    lenY *= lenY;
+    len += lenY * w;
+}
+
+void easuTap(
+    inout vec3 aC,
+    inout float aW,
+    vec2 off,
+    vec2 dir,
+    vec2 len2,
+    float lob,
+    float clp,
+    vec3 c
+) {
+    vec2 v;
+    v.x = off.x * dir.x + off.y * dir.y;
+    v.y = off.x * (-dir.y) + off.y * dir.x;
+    v *= len2;
+    float d2 = min(dot(v, v), clp);
+    float wB = 0.4 * d2 - 1.0;
+    float wA = lob * d2 - 1.0;
+    wB *= wB;
+    wA *= wA;
+    wB = 1.5625 * wB - 0.5625;
+    float w = wB * wA;
+    aC += c * w;
+    aW += w;
+}
+
+void main() {
+    ivec2 maxP = ivec2(uTexSize) - ivec2(1);
+    vec2 pp = vUv * uTexSize - vec2(0.5);
+    vec2 fp = floor(pp);
+    pp -= fp;
+    ivec2 b = ivec2(fp);
+
+    // 12-tap cross pattern
+    //   b c
+    // e f g h
+    // i j k l
+    //   n o
+    vec3 cB = fetchRGB(b + ivec2( 0, -1), maxP);
+    vec3 cC = fetchRGB(b + ivec2( 1, -1), maxP);
+    vec3 cE = fetchRGB(b + ivec2(-1,  0), maxP);
+    vec3 cF = fetchRGB(b + ivec2( 0,  0), maxP);
+    vec3 cG = fetchRGB(b + ivec2( 1,  0), maxP);
+    vec3 cH = fetchRGB(b + ivec2( 2,  0), maxP);
+    vec3 cI = fetchRGB(b + ivec2(-1,  1), maxP);
+    vec3 cJ = fetchRGB(b + ivec2( 0,  1), maxP);
+    vec3 cK = fetchRGB(b + ivec2( 1,  1), maxP);
+    vec3 cL = fetchRGB(b + ivec2( 2,  1), maxP);
+    vec3 cN = fetchRGB(b + ivec2( 0,  2), maxP);
+    vec3 cO = fetchRGB(b + ivec2( 1,  2), maxP);
+
+    float bL = luma(cB), cL_ = luma(cC);
+    float eL = luma(cE), fL = luma(cF), gL = luma(cG), hL = luma(cH);
+    float iL = luma(cI), jL = luma(cJ), kL = luma(cK), lL = luma(cL);
+    float nL = luma(cN), oL = luma(cO);
+
+    vec2 dir = vec2(0.0);
+    float len = 0.0;
+    easuSet(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL);
+    easuSet(dir, len,        pp.x  * (1.0 - pp.y), cL_, fL, gL, hL, kL);
+    easuSet(dir, len, (1.0 - pp.x) *        pp.y , fL, iL, jL, kL, nL);
+    easuSet(dir, len,        pp.x  *        pp.y , gL, jL, kL, lL, oL);
+
+    float dirR = dot(dir, dir);
+    if (dirR < 1e-6) {
+        dir = vec2(1.0, 0.0);
+    } else {
+        dir *= inversesqrt(dirR);
+    }
+
+    len = len * 0.5;
+    len *= len;
+    float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));
+    vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    float lob = 0.5 - 0.29 * len;
+    float clp = 1.0 / lob;
+
+    vec3 min4 = min(min(cF, cG), min(cJ, cK));
+    vec3 max4 = max(max(cF, cG), max(cJ, cK));
+
+    vec3 aC = vec3(0.0);
+    float aW = 0.0;
+    easuTap(aC, aW, vec2( 0.0, -1.0) - pp, dir, len2, lob, clp, cB);
+    easuTap(aC, aW, vec2( 1.0, -1.0) - pp, dir, len2, lob, clp, cC);
+    easuTap(aC, aW, vec2(-1.0,  0.0) - pp, dir, len2, lob, clp, cE);
+    easuTap(aC, aW, vec2( 0.0,  0.0) - pp, dir, len2, lob, clp, cF);
+    easuTap(aC, aW, vec2( 1.0,  0.0) - pp, dir, len2, lob, clp, cG);
+    easuTap(aC, aW, vec2( 2.0,  0.0) - pp, dir, len2, lob, clp, cH);
+    easuTap(aC, aW, vec2(-1.0,  1.0) - pp, dir, len2, lob, clp, cI);
+    easuTap(aC, aW, vec2( 0.0,  1.0) - pp, dir, len2, lob, clp, cJ);
+    easuTap(aC, aW, vec2( 1.0,  1.0) - pp, dir, len2, lob, clp, cK);
+    easuTap(aC, aW, vec2( 2.0,  1.0) - pp, dir, len2, lob, clp, cL);
+    easuTap(aC, aW, vec2( 0.0,  2.0) - pp, dir, len2, lob, clp, cN);
+    easuTap(aC, aW, vec2( 1.0,  2.0) - pp, dir, len2, lob, clp, cO);
+
+    vec3 col = clamp(aC / max(aW, 1e-5), min4, max4);
+    fragColor = vec4(col, 1.0);
+}
+`;
+
+// Pass 2: AMD FSR 1.0 RCAS (5-tap contrast-adaptive sharpening)
+const FSR_RCAS_FRAG_300 = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uTex;
+uniform vec2 uDstSize;
+uniform float uSharpness;
+
+float luma(vec3 c) {
+    return c.b * 0.5 + c.r * 0.5 + c.g;
+}
+
+void main() {
+    ivec2 maxP = ivec2(uDstSize) - ivec2(1);
+    ivec2 p = clamp(ivec2(vUv * uDstSize), ivec2(0), maxP);
+
+    vec3 b = texelFetch(uTex, clamp(p + ivec2( 0, -1), ivec2(0), maxP), 0).rgb;
+    vec3 d = texelFetch(uTex, clamp(p + ivec2(-1,  0), ivec2(0), maxP), 0).rgb;
+    vec3 e = texelFetch(uTex, p, 0).rgb;
+    vec3 f = texelFetch(uTex, clamp(p + ivec2( 1,  0), ivec2(0), maxP), 0).rgb;
+    vec3 h = texelFetch(uTex, clamp(p + ivec2( 0,  1), ivec2(0), maxP), 0).rgb;
+
+    float bL = luma(b), dL = luma(d), eL = luma(e), fL = luma(f), hL = luma(h);
+    float mn4L = min(min(bL, dL), min(fL, hL));
+    float mx4L = max(max(bL, dL), max(fL, hL));
+
+    float hitMin = min(mn4L, eL) / max(4.0 * mx4L, 1e-5);
+    float hitMax = (1.0 - max(mx4L, eL)) / max(4.0 * mn4L - 4.0, -1e-5);
+    float lobe = max(-hitMin, hitMax);
+    float sharp = exp2(-uSharpness);
+    float w = clamp(lobe, -0.1875, 0.0) * sharp;
+
+    vec3 nz = (b + d + f + h) * w + e;
+    vec3 col = clamp(nz / max(4.0 * w + 1.0, 1e-5), 0.0, 1.0);
+
+    fragColor = vec4(col, 1.0);
+}
+`;
+
+// Single-pass YUV-weighted 5x5 xBRZ-style edge-directed upscaler
+const XBRZ_FRAG_300 = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uTex;
+uniform vec2 uTexSize;
+uniform int uIsBGRX;
+
+vec3 fetchRGB(ivec2 p, ivec2 maxP) {
+    vec4 c = texelFetch(uTex, clamp(p, ivec2(0), maxP), 0);
+    return (uIsBGRX == 1) ? vec3(c.b, c.g, c.r) : c.rgb;
+}
+
+float df(vec3 a, vec3 b) {
+    vec3 d = abs(a - b);
+    return dot(d, vec3(0.299, 0.587, 0.114)) * 48.0 +
+           abs(d.r - d.b) * 7.0 +
+           abs(d.g - 0.5 * (d.r + d.b)) * 6.0;
+}
+
+bool eq(vec3 a, vec3 b) {
+    return df(a, b) < 2.4;
+}
+
+vec3 blendCorner(vec3 e, vec3 f, vec3 h, vec3 d, vec3 b, vec3 c, vec3 g, vec3 i,
+                 vec3 a, vec3 f4, vec3 h5, vec3 d0, vec3 b1, vec3 i4, vec3 i5, vec2 fp) {
+    // Evaluate corner SE (between F and H) in local oriented coordinates
+    vec3 res = e;
+    if (eq(e, h) || eq(e, f)) return res;
+
+    float e_d = df(e, c) + df(e, g) + df(i, h5) + df(i, f4) + 4.0 * df(h, f);
+    float d_d = df(h, d) + df(h, i5) + df(f, i4) + df(f, b) + 4.0 * df(e, i);
+
+    if (e_d < d_d) {
+        float distFG = df(f, g);
+        float distHC = df(h, c);
+        bool shallow = (2.1 * distFG <= distHC) && !eq(e, g) && !eq(d, g);
+        bool steep   = (distFG >= 2.1 * distHC) && !eq(e, c) && !eq(b, c);
+        vec3 px = (df(e, f) <= df(e, h)) ? f : h;
+        float k = 0.0;
+        float linePos = fp.x + fp.y;
+        if (shallow && steep) {
+            k = smoothstep(1.15, 1.55, linePos + 0.22);
+        } else if (shallow) {
+            k = smoothstep(1.22, 1.55, fp.x * 0.5 + fp.y);
+        } else if (steep) {
+            k = smoothstep(1.22, 1.55, fp.x + fp.y * 0.5);
+        } else {
+            k = smoothstep(1.38, 1.62, linePos);
+        }
+        // Only apply strong diagonal blend if corner differs cleanly from center
+        float fg = 1.0 - smoothstep(0.0, 12.0, df(f, h));
+        res = mix(e, px, k * max(0.35, fg));
+    }
+    return res;
+}
+
+void main() {
+    ivec2 maxP = ivec2(uTexSize) - ivec2(1);
+    vec2 t = vUv * uTexSize;
+    ivec2 ip = ivec2(floor(t));
+    vec2 fp = fract(t);
+
+    // 5x5 neighborhood around E
+    //     a1 b1 c1
+    //  a0  a  b  c  c4
+    //  d0  d  e  f  f4
+    //  g0  g  h  i  i4
+    //     g5 h5 i5
+    vec3 e  = fetchRGB(ip, maxP);
+    vec3 a  = fetchRGB(ip + ivec2(-1, -1), maxP);
+    vec3 b  = fetchRGB(ip + ivec2( 0, -1), maxP);
+    vec3 c  = fetchRGB(ip + ivec2( 1, -1), maxP);
+    vec3 d  = fetchRGB(ip + ivec2(-1,  0), maxP);
+    vec3 f  = fetchRGB(ip + ivec2( 1,  0), maxP);
+    vec3 g  = fetchRGB(ip + ivec2(-1,  1), maxP);
+    vec3 h  = fetchRGB(ip + ivec2( 0,  1), maxP);
+    vec3 i  = fetchRGB(ip + ivec2( 1,  1), maxP);
+
+    vec3 b1 = fetchRGB(ip + ivec2( 0, -2), maxP);
+    vec3 d0 = fetchRGB(ip + ivec2(-2,  0), maxP);
+    vec3 f4 = fetchRGB(ip + ivec2( 2,  0), maxP);
+    vec3 h5 = fetchRGB(ip + ivec2( 0,  2), maxP);
+    vec3 c4 = fetchRGB(ip + ivec2( 2, -1), maxP);
+    vec3 g0 = fetchRGB(ip + ivec2(-2,  1), maxP);
+    vec3 i4 = fetchRGB(ip + ivec2( 2,  1), maxP);
+    vec3 i5 = fetchRGB(ip + ivec2( 1,  2), maxP);
+    vec3 a0 = fetchRGB(ip + ivec2(-2, -1), maxP);
+    vec3 a1 = fetchRGB(ip + ivec2(-1, -2), maxP);
+    vec3 c1 = fetchRGB(ip + ivec2( 1, -2), maxP);
+    vec3 g5 = fetchRGB(ip + ivec2(-1,  2), maxP);
+
+    vec3 col;
+    if (fp.x >= 0.5 && fp.y >= 0.5) {
+        // SE quadrant
+        col = blendCorner(e, f, h, d, b, c, g, i, a, f4, h5, d0, b1, i4, i5, fp);
+    } else if (fp.x < 0.5 && fp.y >= 0.5) {
+        // SW quadrant (mirror X)
+        vec2 mfp = vec2(1.0 - fp.x, fp.y);
+        col = blendCorner(e, d, h, f, b, a, i, g, c, d0, h5, f4, b1, g0, g5, mfp);
+    } else if (fp.x >= 0.5 && fp.y < 0.5) {
+        // NE quadrant (mirror Y)
+        vec2 mfp = vec2(fp.x, 1.0 - fp.y);
+        col = blendCorner(e, f, b, d, h, i, a, c, g, f4, b1, d0, h5, c4, c1, mfp);
+    } else {
+        // NW quadrant (mirror X & Y)
+        vec2 mfp = vec2(1.0 - fp.x, 1.0 - fp.y);
+        col = blendCorner(e, d, b, f, h, g, c, a, i, d0, b1, f4, h5, a0, a1, mfp);
+    }
+
+    fragColor = vec4(col, 1.0);
 }
 `;
 
@@ -140,9 +456,23 @@ export function createWebGLRenderer(canvas, options = {}) {
     const onLetterboxChange = typeof options.onLetterboxChange === 'function' ? options.onLetterboxChange : null;
 
     let program = null;
-    let vbo = null;
-    let tex = null;
     let locs = null;
+    let fsrEasuProg = null;
+    let fsrEasuLocs = null;
+    let fsrRcasProg = null;
+    let fsrRcasLocs = null;
+    let xbrzProg = null;
+    let xbrzLocs = null;
+    let advancedShadersReady = false;
+
+    let vbo = null;
+    let vboPass1 = null;
+    let tex = null;
+    let fsrFbo = null;
+    let fsrTex = null;
+    let fsrW = 0;
+    let fsrH = 0;
+
     let contextLost = false;
     let disposed = false;
 
@@ -166,9 +496,9 @@ export function createWebGLRenderer(canvas, options = {}) {
     let stagingU16 = null;
     let stagingBytes = 0;
 
-    let userMode = 0; // default: sharp
+    let userMode = isWebGL2 ? 5 : 0; // default: fsr on WebGL2, sharp on WebGL1
     let userModePinned = false;
-    let effectiveMode = 0;
+    let effectiveMode = isWebGL2 ? 5 : 0;
 
     let cssW = 0;
     let cssH = 0;
@@ -191,6 +521,14 @@ export function createWebGLRenderer(canvas, options = {}) {
     const presentSamples = []; // { ts, gap, dirtyPx, fullPx }
     let fullRectStateKey = '';
 
+    function bindQuad(buffer, l) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.enableVertexAttribArray(l.aPos);
+        gl.vertexAttribPointer(l.aPos, 2, gl.FLOAT, false, 16, 0);
+        gl.enableVertexAttribArray(l.aUv);
+        gl.vertexAttribPointer(l.aUv, 2, gl.FLOAT, false, 16, 8);
+    }
+
     function initGL() {
         program = createProgram(gl, VERT_SRC, FRAG_SRC);
         locs = {
@@ -203,7 +541,47 @@ export function createWebGLRenderer(canvas, options = {}) {
             uMode: gl.getUniformLocation(program, 'uMode'),
         };
 
-        // Fullscreen triangle strip: (x, y, u, v), top-down image origin (v=0 at top)
+        advancedShadersReady = false;
+        fsrEasuProg = null;
+        fsrRcasProg = null;
+        xbrzProg = null;
+        if (isWebGL2) {
+            try {
+                fsrEasuProg = createProgram(gl, VERT_300, FSR_EASU_FRAG_300);
+                fsrEasuLocs = {
+                    aPos: gl.getAttribLocation(fsrEasuProg, 'aPos'),
+                    aUv: gl.getAttribLocation(fsrEasuProg, 'aUv'),
+                    uTex: gl.getUniformLocation(fsrEasuProg, 'uTex'),
+                    uTexSize: gl.getUniformLocation(fsrEasuProg, 'uTexSize'),
+                    uIsBGRX: gl.getUniformLocation(fsrEasuProg, 'uIsBGRX'),
+                };
+                fsrRcasProg = createProgram(gl, VERT_300, FSR_RCAS_FRAG_300);
+                fsrRcasLocs = {
+                    aPos: gl.getAttribLocation(fsrRcasProg, 'aPos'),
+                    aUv: gl.getAttribLocation(fsrRcasProg, 'aUv'),
+                    uTex: gl.getUniformLocation(fsrRcasProg, 'uTex'),
+                    uDstSize: gl.getUniformLocation(fsrRcasProg, 'uDstSize'),
+                    uSharpness: gl.getUniformLocation(fsrRcasProg, 'uSharpness'),
+                };
+                xbrzProg = createProgram(gl, VERT_300, XBRZ_FRAG_300);
+                xbrzLocs = {
+                    aPos: gl.getAttribLocation(xbrzProg, 'aPos'),
+                    aUv: gl.getAttribLocation(xbrzProg, 'aUv'),
+                    uTex: gl.getUniformLocation(xbrzProg, 'uTex'),
+                    uTexSize: gl.getUniformLocation(xbrzProg, 'uTexSize'),
+                    uIsBGRX: gl.getUniformLocation(xbrzProg, 'uIsBGRX'),
+                };
+                advancedShadersReady = true;
+            } catch (err) {
+                console.warn('[webgl] WebGL2 FSR/xBRZ shader init failed, falling back to sharp:', err);
+                if (fsrEasuProg) { gl.deleteProgram(fsrEasuProg); fsrEasuProg = null; }
+                if (fsrRcasProg) { gl.deleteProgram(fsrRcasProg); fsrRcasProg = null; }
+                if (xbrzProg) { gl.deleteProgram(xbrzProg); xbrzProg = null; }
+                if (effectiveMode === 5 || effectiveMode === 6) effectiveMode = 0;
+            }
+        }
+
+        // Fullscreen triangle strip for final draw: (x, y, u, v), top-down image origin (v=0 at top)
         const verts = new Float32Array([
             -1, -1, 0, 1,
              1, -1, 1, 1,
@@ -214,17 +592,64 @@ export function createWebGLRenderer(canvas, options = {}) {
         gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
         gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
 
+        // Fullscreen triangle strip for Pass 1 FBO: unflipped UV so row 0 of source maps to row 0 of FBO texture
+        const vertsPass1 = new Float32Array([
+            -1, -1, 0, 0,
+             1, -1, 1, 0,
+            -1,  1, 0, 1,
+             1,  1, 1, 1,
+        ]);
+        vboPass1 = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, vboPass1);
+        gl.bufferData(gl.ARRAY_BUFFER, vertsPass1, gl.STATIC_DRAW);
+
         tex = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        texFilterLinear = true;
+
+        fsrFbo = null;
+        fsrTex = null;
+        fsrW = 0;
+        fsrH = 0;
 
         texW = 0;
         texH = 0;
         texBpp = 0;
         if (hasFrame) dirtyTex = true;
+    }
+
+    function ensureFsrFbo(w, h) {
+        if (w <= 0 || h <= 0) return false;
+        if (fsrFbo && fsrTex && fsrW === w && fsrH === h) return true;
+        if (fsrTex) { gl.deleteTexture(fsrTex); fsrTex = null; }
+        if (fsrFbo) { gl.deleteFramebuffer(fsrFbo); fsrFbo = null; }
+
+        fsrTex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, fsrTex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+
+        fsrFbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fsrFbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fsrTex, 0);
+        const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        if (!ok) {
+            gl.deleteTexture(fsrTex); fsrTex = null;
+            gl.deleteFramebuffer(fsrFbo); fsrFbo = null;
+            fsrW = 0; fsrH = 0;
+            return false;
+        }
+        fsrW = w;
+        fsrH = h;
+        return true;
     }
 
     function computeBackingDst(bw, bh, fw, fh, mode) {
@@ -336,12 +761,9 @@ export function createWebGLRenderer(canvas, options = {}) {
             return;
         }
 
-        const wantLinear = (effectiveMode === 0 || effectiveMode === 1 || effectiveMode === 2) &&
-                           (isWebGL2 || (isPow2(srcW) && isPow2(srcH)));
-
+        // Upload 1x framebuffer texture
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, tex);
-
         if (dirtyTex) {
             dirtyTex = false;
             const needAlloc = texW !== srcW || texH !== srcH || texBpp !== srcBpp;
@@ -398,6 +820,11 @@ export function createWebGLRenderer(canvas, options = {}) {
             texBpp = srcBpp;
         }
 
+        const wantLinear = (effectiveMode === 0 || effectiveMode === 1 || effectiveMode === 2) &&
+                           (isWebGL2 || (isPow2(srcW) && isPow2(srcH)));
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
         if (wantLinear !== texFilterLinear || drawsCompleted === 0) {
             const flt = wantLinear ? gl.LINEAR : gl.NEAREST;
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, flt);
@@ -405,26 +832,61 @@ export function createWebGLRenderer(canvas, options = {}) {
             texFilterLinear = wantLinear;
         }
 
-        // WebGL viewport origin is bottom-left; flip y from top-down dst rect
         const vpY = backingH - (dst.y + dst.h);
-        gl.viewport(dst.x, vpY, dst.w, dst.h);
 
-        gl.useProgram(program);
-        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-        gl.enableVertexAttribArray(locs.aPos);
-        gl.vertexAttribPointer(locs.aPos, 2, gl.FLOAT, false, 16, 0);
-        gl.enableVertexAttribArray(locs.aUv);
-        gl.vertexAttribPointer(locs.aUv, 2, gl.FLOAT, false, 16, 8);
+        if (effectiveMode === 5 && advancedShadersReady && fsrEasuProg && fsrRcasProg && ensureFsrFbo(dst.w, dst.h)) {
+            // Pass 1: FSR 1.0 EASU -> fsrFbo (unflipped UVs so fsrTex stays top-down)
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fsrFbo);
+            gl.viewport(0, 0, dst.w, dst.h);
+            gl.useProgram(fsrEasuProg);
+            bindQuad(vboPass1, fsrEasuLocs);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.uniform1i(fsrEasuLocs.uTex, 0);
+            gl.uniform2f(fsrEasuLocs.uTexSize, srcW, srcH);
+            gl.uniform1i(fsrEasuLocs.uIsBGRX, srcBpp === 32 ? 1 : 0);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-        gl.uniform1i(locs.uTex, 0);
-        gl.uniform2f(locs.uTexSize, srcW, srcH);
-        gl.uniform2f(locs.uDstSize, dst.w, dst.h);
-        gl.uniform1i(locs.uIsBGRX, srcBpp === 32 ? 1 : 0);
-        // If WebGL1 fell back to NEAREST for NPOT, use mode 3 semantics in shader
-        const shaderMode = (!wantLinear && (effectiveMode === 0 || effectiveMode === 1)) ? 3 : effectiveMode;
-        gl.uniform1i(locs.uMode, shaderMode);
-
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            // Pass 2: FSR 1.0 RCAS -> screen
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.viewport(dst.x, vpY, dst.w, dst.h);
+            gl.useProgram(fsrRcasProg);
+            bindQuad(vbo, fsrRcasLocs);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, fsrTex);
+            gl.uniform1i(fsrRcasLocs.uTex, 0);
+            gl.uniform2f(fsrRcasLocs.uDstSize, dst.w, dst.h);
+            gl.uniform1f(fsrRcasLocs.uSharpness, 0.25);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        } else if (effectiveMode === 6 && advancedShadersReady && xbrzProg) {
+            // Single-pass xBRZ edge-directed upscaler
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.viewport(dst.x, vpY, dst.w, dst.h);
+            gl.useProgram(xbrzProg);
+            bindQuad(vbo, xbrzLocs);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.uniform1i(xbrzLocs.uTex, 0);
+            gl.uniform2f(xbrzLocs.uTexSize, srcW, srcH);
+            gl.uniform1i(xbrzLocs.uIsBGRX, srcBpp === 32 ? 1 : 0);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        } else {
+            // Standard modes (0..4)
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.viewport(dst.x, vpY, dst.w, dst.h);
+            gl.useProgram(program);
+            bindQuad(vbo, locs);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.uniform1i(locs.uTex, 0);
+            gl.uniform2f(locs.uTexSize, srcW, srcH);
+            gl.uniform2f(locs.uDstSize, dst.w, dst.h);
+            gl.uniform1i(locs.uIsBGRX, srcBpp === 32 ? 1 : 0);
+            const fallbackMode = (effectiveMode === 5 || effectiveMode === 6) ? 0 : effectiveMode;
+            const shaderMode = (!wantLinear && (fallbackMode === 0 || fallbackMode === 1)) ? 3 : fallbackMode;
+            gl.uniform1i(locs.uMode, shaderMode);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
 
         pendingUploadCount = 0;
         drawsCompleted++;
@@ -528,7 +990,7 @@ export function createWebGLRenderer(canvas, options = {}) {
         if (m < 0) return false;
         userMode = m;
         userModePinned = true;
-        effectiveMode = m;
+        effectiveMode = (isWebGL2 && advancedShadersReady) || (m !== 5 && m !== 6) ? m : 0;
         updateRects();
         scheduleDraw();
         return true;
@@ -641,12 +1103,24 @@ export function createWebGLRenderer(canvas, options = {}) {
         canvas.removeEventListener('webglcontextlost', onContextLost, false);
         canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
         if (gl && !contextLost) {
+            if (fsrFbo) gl.deleteFramebuffer(fsrFbo);
+            if (fsrTex) gl.deleteTexture(fsrTex);
             if (tex) gl.deleteTexture(tex);
+            if (vboPass1) gl.deleteBuffer(vboPass1);
             if (vbo) gl.deleteBuffer(vbo);
+            if (xbrzProg) gl.deleteProgram(xbrzProg);
+            if (fsrRcasProg) gl.deleteProgram(fsrRcasProg);
+            if (fsrEasuProg) gl.deleteProgram(fsrEasuProg);
             if (program) gl.deleteProgram(program);
         }
+        fsrFbo = null;
+        fsrTex = null;
         tex = null;
+        vboPass1 = null;
         vbo = null;
+        xbrzProg = null;
+        fsrRcasProg = null;
+        fsrEasuProg = null;
         program = null;
         stagingU8 = null;
         stagingU16 = null;
