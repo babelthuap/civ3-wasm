@@ -244,8 +244,12 @@ say "  Emscripten: $EMSDK_DIR"
 run "Pre-warming ThinLTO ports (freetype, sdl2_ttf-mt)" embuilder build freetype sdl2_ttf-mt --lto=thin
 
 PCRECOMP_DIR=""
+has_pcrecomp_hooks() {
+  local d="$1"
+  [ -n "$d" ] && [ -f "$d/runtime/win32hle/win32hle.h" ] && grep -q 'hle_dsound_ext_ctl' "$d/runtime/win32hle/win32hle.h"
+}
 for cand in "$PCRECOMP_ARG" "${PCRECOMP:-}" "$PARENT/pcrecomp-wasm" "$WORK_DIR/pcrecomp-wasm" "$PARENT/pcrecomp"; do
-  if [ -n "$cand" ] && [ -f "$cand/runtime/win32hle/hle_vfs.c" ]; then
+  if has_pcrecomp_hooks "$cand"; then
     PCRECOMP_DIR="$(cd "$cand" && pwd)"
     break
   fi
@@ -254,6 +258,7 @@ if [ -z "$PCRECOMP_DIR" ]; then
   PCRECOMP_DIR="$WORK_DIR/pcrecomp-wasm"
   run "Cloning pcrecomp-wasm" git clone --depth 1 --branch main "$PCRECOMP_URL" "$PCRECOMP_DIR"
 fi
+has_pcrecomp_hooks "$PCRECOMP_DIR" || fail "pcrecomp at $PCRECOMP_DIR is missing the generic host hooks (hle_dsound_ext_ctl in runtime/win32hle/win32hle.h)."
 export PCRECOMP="$PCRECOMP_DIR"
 TOOLS_DIR="$PCRECOMP_DIR/tools"
 say "  pcrecomp-wasm: $PCRECOMP_DIR"

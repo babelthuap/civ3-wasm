@@ -30,6 +30,7 @@
 #ifndef HLE_FIXED_END
 #define HLE_FIXED_END 0x02800000u
 #endif
+extern void civ3_mss_web_init(void);
 #ifdef CIV3_WITH_C3X
 #define TRADENETX_HMODULE 0x027F0000u
 
@@ -733,6 +734,12 @@ int main(int argc, char **argv) {
     }
 
     hle_set_drive('C', CIV3_HOST_GAME);
+    hle_path_fast_resolve = hle_vfs_resolve_host_path;
+    {
+        struct stat st;
+        hle_set_exe_path(stat("/opfs/save", &st) == 0 ? "/opfs/save/civ3" : "/save/civ3");
+    }
+    civ3_mss_web_init();
     for (int i = 0; i < NDLL; i++) {
         snprintf(g_dll[i].file, sizeof g_dll[i].file, "%s/%s", work, g_dll[i].name);
         if (access(g_dll[i].file, R_OK) != 0) {

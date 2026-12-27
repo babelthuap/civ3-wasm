@@ -53,7 +53,9 @@ if(EMSCRIPTEN)
 
   set(HLE "${PCRECOMP}/runtime/win32hle")
   file(GLOB HLE_SOURCES CONFIGURE_DEPENDS "${HLE}/*.c")
-  list(FILTER HLE_SOURCES EXCLUDE REGEX "_selftest\\.c$")
+  list(FILTER HLE_SOURCES EXCLUDE REGEX "(_selftest|/bink|/mss)\\.c$")
+  set_source_files_properties(${HLE_SOURCES}
+      PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/src/web/hle_vfs.h")
 
   file(GLOB WEB_COMMON_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/web/*.c")
   list(FILTER WEB_COMMON_SOURCES EXCLUDE REGEX "(main_wasm|harness_main)\\.c$")

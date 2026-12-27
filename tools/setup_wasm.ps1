@@ -273,8 +273,12 @@ Run "Pre-warming ThinLTO ports (freetype, sdl2_ttf-mt)" @($EmbuilderBat, 'build'
 
 # pcrecomp-wasm toolkit
 $PcrecompDir = ''
+function Test-PcrecompHooks([string]$dir) {
+  $hdr = Join-Path $dir 'runtime\win32hle\win32hle.h'
+  return (Test-Path $hdr) -and ((Get-Content $hdr -Raw) -match 'hle_dsound_ext_ctl')
+}
 foreach ($cand in @($PcrecompArg, $env:PCRECOMP, (Join-Path $Parent 'pcrecomp-wasm'), (Join-Path $WorkDir 'pcrecomp-wasm'), (Join-Path $Parent 'pcrecomp'))) {
-  if ($cand -and (Test-Path (Join-Path $cand 'runtime\win32hle\hle_vfs.c'))) {
+  if ($cand -and (Test-PcrecompHooks $cand)) {
     $PcrecompDir = (Resolve-Path $cand).Path
     break
   }
@@ -283,8 +287,8 @@ if (-not $PcrecompDir) {
   $PcrecompDir = Join-Path $WorkDir 'pcrecomp-wasm'
   Run "Cloning pcrecomp-wasm" @('git', 'clone', '--depth', '1', '--branch', 'main', $PCRECOMP_URL, $PcrecompDir)
 }
-if (-not (Test-Path (Join-Path $PcrecompDir 'runtime\win32hle\hle_vfs.c'))) {
-  Fail "pcrecomp at $PcrecompDir does not contain runtime\win32hle\hle_vfs.c."
+if (-not (Test-PcrecompHooks $PcrecompDir)) {
+  Fail "pcrecomp at $PcrecompDir is missing the generic Emscripten/host hooks (hle_dsound_ext_ctl in runtime\win32hle\win32hle.h)."
 }
 $env:PCRECOMP = $PcrecompDir
 $ToolsDir = Join-Path $PcrecompDir 'tools'

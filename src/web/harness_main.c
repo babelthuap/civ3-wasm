@@ -391,6 +391,7 @@ int main(int argc, char **argv) {
     }
 
     hle_set_drive('C', "/game");
+    hle_path_fast_resolve = hle_vfs_resolve_host_path;
 
     if (test_exe_header() != 0) fails++;
 
